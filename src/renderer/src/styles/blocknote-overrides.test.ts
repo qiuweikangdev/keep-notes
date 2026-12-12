@@ -568,12 +568,12 @@ describe("blocknote overrides stylesheet", () => {
   it("keeps CodeMirror selection color consistent with rich text selection", () => {
     expect(
       getRule(
-        ".editor-code-block__codemirror .cm-editor.cm-focused:hover .cm-selectionBackground",
+        ".editor-code-block__codemirror .cm-editor.cm-focused .cm-selectionBackground",
       ),
     ).toMatch(/background-color:\s*var\(--accent-color\) !important;/);
     expect(
       getRule(
-        ".editor-code-block__codemirror .cm-editor.cm-focused:not(:hover) .cm-selectionBackground, .editor-code-block__codemirror .cm-editor:not(.cm-focused) .cm-selectionBackground",
+        ".editor-code-block__codemirror .cm-editor:not(.cm-focused) .cm-selectionBackground",
       ),
     ).toMatch(/background-color:\s*transparent !important;/);
     expect(
@@ -581,9 +581,9 @@ describe("blocknote overrides stylesheet", () => {
     ).toMatch(/background-color:\s*var\(--accent-color\) !important;/);
   });
 
-  it("only shows the focused CodeMirror cursor while the pointer is inside", () => {
+  it("shows the CodeMirror cursor whenever the editor is focused", () => {
     const cursorRule = getRule(
-      ".editor-code-block__codemirror .cm-editor.cm-focused:hover .cm-cursor",
+      ".editor-code-block__codemirror .cm-editor.cm-focused .cm-cursor",
     );
 
     expect(cursorRule).toMatch(
@@ -595,14 +595,14 @@ describe("blocknote overrides stylesheet", () => {
     );
     expect(
       getRule(
-        ".editor-code-block__codemirror .cm-editor.cm-focused:not(:hover) .cm-cursor",
+        ".editor-code-block__codemirror .cm-editor:not(.cm-focused) .cm-cursor",
       ),
     ).toMatch(/border-left-color:\s*transparent !important;/);
   });
 
   it("draws a fallback cursor while an empty CodeMirror document has no cursor layer", () => {
     const cursorRule = getRule(
-      ".editor-code-block__codemirror .cm-editor.cm-focused:hover:not(:has(.cm-cursor-primary)) .cm-content > .cm-line:only-child:has(> br:only-child)::before",
+      ".editor-code-block__codemirror .cm-editor.cm-focused:not(:has(.cm-cursor-primary)) .cm-content > .cm-line:only-child:has(> br:only-child)::before",
     );
 
     expect(cursorRule).toMatch(/content:\s*"";/);

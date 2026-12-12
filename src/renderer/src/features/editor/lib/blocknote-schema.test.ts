@@ -542,7 +542,7 @@ describe("editor BlockNote schema", () => {
     const cursorRule = cursorRules.find(
       (rule) =>
         (rule as CSSStyleRule).selectorText.endsWith(
-          ".cm-focused:hover .cm-cursor",
+          ".cm-focused .cm-cursor",
         ) &&
         (rule as CSSStyleRule).style.getPropertyValue("border-left-color") ===
           "var(--editor-code-block-cursor)",
@@ -6081,7 +6081,7 @@ describe("editor BlockNote schema", () => {
     expect(getCodeMirrorView(container).hasFocus).toBe(true);
   });
 
-  it("collapses the CodeMirror selection when the mouse leaves", async () => {
+  it("retains the focused CodeMirror selection when the mouse leaves", async () => {
     setupMatchMedia();
     const editor = CoreEditorFactory.create({
       schema: editorSchema,
@@ -6114,7 +6114,8 @@ describe("editor BlockNote schema", () => {
 
     fireEvent.mouseLeave(codeBlock as HTMLElement);
 
-    expect(view.state.selection.main.empty).toBe(true);
+    expect(view.hasFocus).toBe(true);
+    expect(view.state.selection.main.anchor).toBe(10);
     expect(view.state.selection.main.head).toBe(11);
   });
 

@@ -153,21 +153,20 @@ const editorCodeMirrorTheme = CodeMirrorView.theme({
   ".cm-activeLine, .cm-activeLineGutter": {
     backgroundColor: "transparent",
   },
-  "&.cm-focused:hover .cm-cursor": {
+  "&.cm-focused .cm-cursor": {
     borderLeftColor: "var(--editor-code-block-cursor)",
     borderLeftStyle: "solid",
     borderLeftWidth: "var(--editor-code-block-cursor-width, 2px)",
   },
-  "&.cm-focused:not(:hover) .cm-cursor": {
+  "&:not(.cm-focused) .cm-cursor": {
     borderLeftColor: "transparent",
   },
-  "&.cm-focused:hover .cm-selectionBackground": {
+  "&.cm-focused .cm-selectionBackground": {
     backgroundColor: "var(--accent-color)",
   },
-  "&:not(.cm-focused) .cm-selectionBackground, &.cm-focused:not(:hover) .cm-selectionBackground":
-    {
-      backgroundColor: "transparent",
-    },
+  "&:not(.cm-focused) .cm-selectionBackground": {
+    backgroundColor: "transparent",
+  },
   "&.cm-focused": {
     outline: "none",
   },
@@ -529,16 +528,6 @@ class EditorCodeBlockNodeView {
     });
   };
 
-  private readonly clearCodeMirrorSelectionOnPointerLeave = () => {
-    const selection = this.codeMirror.state.selection.main;
-    if (selection.empty) return;
-
-    // 鼠标离开整个代码块后折叠真实选区，避免 CodeMirror 基础主题继续绘制残留高亮。
-    this.codeMirror.dispatch({
-      selection: EditorSelection.cursor(selection.head),
-    });
-  };
-
   private readonly closeLanguagePickerOnPointerDown = (event: PointerEvent) => {
     const target = event.target;
     if (!(target instanceof Node)) {
@@ -642,10 +631,6 @@ class EditorCodeBlockNodeView {
     }
     this.scheduleCodeMirrorMeasure();
     this.dom.addEventListener("mousedown", this.focusCodeMirrorFromShell);
-    this.dom.addEventListener(
-      "mouseleave",
-      this.clearCodeMirrorSelectionOnPointerLeave,
-    );
     this.focusAfterMountFrame = window.requestAnimationFrame(() => {
       this.focusAfterMountFrame = null;
       if (!this.dom.isConnected) {
@@ -686,10 +671,6 @@ class EditorCodeBlockNodeView {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.dom.removeEventListener("mousedown", this.focusCodeMirrorFromShell);
-    this.dom.removeEventListener(
-      "mouseleave",
-      this.clearCodeMirrorSelectionOnPointerLeave,
-    );
     this.codeMirror.contentDOM.removeEventListener(
       "keydown",
       this.handleNativeKeyDown,
