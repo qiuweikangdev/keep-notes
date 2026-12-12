@@ -11,6 +11,7 @@ import {
 import type { RichDocumentRuntime } from "@/features/editor/lib/rich-document-session-manager";
 import { useEditorStore, type EditorMode } from "@/store/editor.store";
 import { useTreeStore } from "@/store/tree.store";
+import { APP_TOAST_EVENT } from "@/lib/app-toast";
 import { useElectron } from "./use-electron";
 import { useImagePreviewStore } from "@/features/image-preview/store/image-preview.store";
 
@@ -343,6 +344,52 @@ describe("useElectron file reuse", () => {
       content: "latest A",
       loadStatus: "ready",
     });
+  });
+
+  it("explains a failed file switch while keeping the original content selected", async () => {
+    setupOpenFileTab("before.md", "draft", "source");
+    readFile.mockRejectedValueOnce(new Error("read failed"));
+    const notify = vi.fn();
+    window.addEventListener(APP_TOAST_EVENT, notify);
+    try {
+      const { result } = renderHook(() => useElectron());
+      await act(() => result.current.openFile("/folder/missing.md"));
+      expect(useTreeStore.getState().selectedKey).toBe("before.md");
+      expect(useEditorStore.getState().panelGroups[0].tabs[0]).toMatchObject({
+        filePath: "before.md",
+        content: "draft",
+        loadStatus: "ready",
+      });
+      expect(notify.mock.calls[0]?.[0].detail).toEqual({
+        variant: "error",
+        message: "无法打开「missing.md」，已保留当前文档。",
+      });
+    } finally {
+      window.removeEventListener(APP_TOAST_EVENT, notify);
+    }
+  });
+
+  it("does not move the file tree selection when a background tab fails to load", async () => {
+    setupOpenFileTab("original.md", "draft", "source");
+    let fail!: (error: Error) => void;
+    readFile.mockReturnValueOnce(
+      new Promise<string>((_, reject) => {
+        fail = reject;
+      }),
+    );
+    const { result } = renderHook(() => useElectron());
+    const pending = result.current.openFile("background.md");
+    await waitFor(() => expect(readFile).toHaveBeenCalled());
+    act(() => {
+      useEditorStore.getState().addTab("group-open-file");
+      useTreeStore.getState().setSelectedKey("selected.md");
+    });
+    fail(new Error("background read failed"));
+    await act(() => pending);
+    expect(useTreeStore.getState().selectedKey).toBe("selected.md");
+    expect(useEditorStore.getState().panelGroups[0].tabs[0].loadStatus).toBe(
+      "ready",
+    );
   });
 
   it("opens an externally requested file in a new tab", async () => {

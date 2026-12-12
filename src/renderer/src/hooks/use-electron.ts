@@ -524,19 +524,31 @@ export function useElectron() {
               if (paintToken !== undefined)
                 editorNavigationPaintCoordinator!.cancel(paintToken);
               const editorState = useEditorStore.getState();
+              const group = editorState.panelGroups.find(
+                (item) => item.id === targetGroup!.id,
+              );
+              const tab = group?.tabs.find((item) => item.id === tabId);
+              if (!group || !tab || tab.pendingFilePath !== filePath) return;
               editorState.failTabLoad(
                 targetGroup!.id,
                 tabId,
                 filePath,
                 error.message,
               );
-              const retainedTab = useEditorStore
-                .getState()
-                .panelGroups.find((group) => group.id === targetGroup!.id)
-                ?.tabs.find((tab) => tab.id === tabId);
-              useTreeStore
-                .getState()
-                .setSelectedKey(retainedTab?.filePath ?? null);
+              // 后台标签读取失败只更新自身，不能抢走后来选中的文件。
+              if (
+                editorState.activeGroupId !== group.id ||
+                group.activeTabId !== tabId
+              )
+                return;
+              const tree = useTreeStore.getState();
+              if (tree.selectedKey === filePath)
+                tree.setSelectedKey(tab.filePath);
+              // 首次打开失败有独立错误页。复用标签会继续显示旧正文，需要说明切换失败。
+              if (tab.filePath) {
+                const name = filePath.split(/[\\/]/).pop();
+                showAppToast(`无法打开「${name}」，已保留当前文档。`);
+              }
             },
           });
         } finally {
