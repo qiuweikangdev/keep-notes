@@ -97,7 +97,9 @@ export function applyEditorFindHighlights(
  */
 export function renderEditorFindHighlightFallback(
   root: HTMLElement,
-  ranges: Range[],
+  ranges:
+    | readonly (Range | undefined)[]
+    | (() => readonly (Range | undefined)[]),
   activeIndex: number,
 ): () => void {
   const overlay = document.createElement("div");
@@ -106,28 +108,73 @@ export function renderEditorFindHighlightFallback(
   // 覆盖层使用视口坐标并挂到 body，避免富文本表面被移动或重排时改变绝对定位的参考系。
   document.body.append(overlay);
 
+  const selector = ".editor-rich-scroll, .quick-editor-window__scroll";
+  const pane =
+    root.closest<HTMLElement>(selector) ??
+    root.querySelector<HTMLElement>(selector);
+  const markers: HTMLDivElement[] = [];
   let animationFrame: number | null = null;
   const render = () => {
     animationFrame = null;
-    const markers = document.createDocumentFragment();
-
-    ranges.forEach((range, rangeIndex) => {
-      for (const rect of Array.from(range.getClientRects())) {
-        const marker = document.createElement("div");
-        marker.dataset.editorFindHighlight = "true";
-        if (rangeIndex === activeIndex) {
-          marker.dataset.editorFindHighlightActive = "true";
-        }
-        // 收紧到字符视觉高度，避免整行底色遮挡代码与正文的层级。
-        marker.style.left = `${rect.left - 1}px`;
-        marker.style.top = `${rect.top + 2}px`;
-        marker.style.width = `${rect.width + 2}px`;
-        marker.style.height = `${Math.max(rect.height - 4, 2)}px`;
-        markers.append(marker);
+    const bounds = pane?.getBoundingClientRect();
+    const leftEdge = Math.max(0, bounds?.left ?? 0);
+    const rightEdge = Math.min(
+      window.innerWidth,
+      bounds?.right ?? window.innerWidth,
+    );
+    const topEdge = Math.max(0, bounds?.top ?? 0);
+    const bottomEdge = Math.min(
+      window.innerHeight,
+      bounds?.bottom ?? window.innerHeight,
+    );
+    const visible: Array<{
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+      active: boolean;
+    }> = [];
+    // CodeMirror 滚动时会回收旧行。按原匹配序号读取当前节点，裁掉面板之外的所有矩形。
+    const current = typeof ranges === "function" ? ranges() : ranges;
+    current.forEach((range, rangeIndex) => {
+      if (!range) return;
+      for (const rect of range.getClientRects()) {
+        if (!rect.width || !rect.height) continue;
+        const left = Math.max(rect.left - 1, leftEdge);
+        const right = Math.min(rect.right + 1, rightEdge);
+        const top = Math.max(rect.top + 2, topEdge);
+        const bottom = Math.min(
+          rect.top + 2 + Math.max(rect.height - 4, 2),
+          bottomEdge,
+        );
+        if (right <= left || bottom <= top) continue;
+        visible.push({
+          left,
+          top,
+          width: right - left,
+          height: bottom - top,
+          active: rangeIndex === activeIndex,
+        });
       }
     });
 
-    overlay.replaceChildren(markers);
+    // 读取完布局再统一写入，滚动时只维护当前视口所需的高亮节点。
+    while (markers.length > visible.length) markers.pop()?.remove();
+    visible.forEach((rect, index) => {
+      let marker = markers[index];
+      if (!marker) {
+        marker = document.createElement("div");
+        marker.dataset.editorFindHighlight = "true";
+        markers.push(marker);
+        overlay.append(marker);
+      }
+      if (rect.active) marker.dataset.editorFindHighlightActive = "true";
+      else delete marker.dataset.editorFindHighlightActive;
+      marker.style.left = `${rect.left}px`;
+      marker.style.top = `${rect.top}px`;
+      marker.style.width = `${rect.width}px`;
+      marker.style.height = `${rect.height}px`;
+    });
   };
   const scheduleRender = () => {
     if (animationFrame !== null) return;
@@ -135,12 +182,18 @@ export function renderEditorFindHighlightFallback(
   };
 
   render();
+  const observer =
+    typeof ResizeObserver === "undefined"
+      ? null
+      : new ResizeObserver(scheduleRender);
+  if (pane) observer?.observe(pane);
   // 捕获子滚动容器的滚动，保证富文本和代码块滚动后仍与文字对齐。
   root.addEventListener("scroll", scheduleRender, true);
   window.addEventListener("resize", scheduleRender);
   window.addEventListener("scroll", scheduleRender, true);
 
   return () => {
+    observer?.disconnect();
     root.removeEventListener("scroll", scheduleRender, true);
     window.removeEventListener("resize", scheduleRender);
     window.removeEventListener("scroll", scheduleRender, true);
