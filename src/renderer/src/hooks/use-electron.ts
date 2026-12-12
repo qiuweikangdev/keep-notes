@@ -449,7 +449,25 @@ export function useElectron() {
             };
           } else {
             await flushEditorChange(targetGroup.id, tabId);
-            await editorSaveCoordinator.flush(previousPath);
+            // 源码没有独立的后台保存身份。写入失败时必须保留原标签和关闭保护。
+            do {
+              if (!(await editorSaveCoordinator.flush(previousPath))) {
+                const current = useEditorStore.getState();
+                const group = current.panelGroups.find(
+                  (item) => item.id === targetGroup?.id,
+                );
+                if (
+                  group?.id === current.activeGroupId &&
+                  group.activeTabId === tabId &&
+                  group.tabs.find((tab) => tab.id === tabId)?.filePath ===
+                    previousPath
+                ) {
+                  useTreeStore.getState().setSelectedKey(previousPath);
+                }
+                return;
+              }
+              // 等待写盘期间还可能输入新内容，复用标签前一起排空。
+            } while (editorSaveCoordinator.hasPending(previousPath));
           }
         }
 

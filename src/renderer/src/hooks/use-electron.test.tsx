@@ -521,6 +521,29 @@ describe("useElectron file reuse", () => {
       editorSaveCoordinator.cancel(previousPath);
     }
   });
+
+  it("keeps a failed source write attached to the old tab until retry succeeds", async () => {
+    const path = "a.md";
+    setupOpenFileTab(path, "unsaved", "source");
+    editorSaveCoordinator.schedule(path, "unsaved");
+    writeFile.mockRejectedValueOnce(new Error("write failed"));
+    readFile.mockResolvedValue("next");
+    const { result } = renderHook(() => useElectron());
+    await act(async () => result.current.openFile("b.md"));
+    expect(readFile).not.toHaveBeenCalled();
+    expect(useEditorStore.getState().panelGroups[0].tabs[0]).toMatchObject({
+      filePath: path,
+      isDirty: true,
+      content: "unsaved",
+      saveStatus: "error",
+    });
+    expect(useTreeStore.getState().selectedKey).toBe(path);
+    expect(editorSaveCoordinator.getPendingContent(path)).toBe("unsaved");
+    await act(async () => result.current.openFile("b.md"));
+    expect(writeFile).toHaveBeenLastCalledWith(path, "unsaved");
+    expect(readFile).toHaveBeenCalledWith("b.md");
+    expect(editorSaveCoordinator.hasPending(path)).toBe(false);
+  });
 });
 
 function setupOpenFileTab(
