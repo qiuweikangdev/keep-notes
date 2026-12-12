@@ -243,6 +243,46 @@ describe("editor tab keyboard interaction", () => {
     expect(list).toHaveFocus();
   });
 
+  it.each([true, false])(
+    "focuses the selected tab in the surviving active pane when a split disappears (closing active: %s)",
+    async (closingActive) => {
+      const store = useEditorStore.getState();
+      store.addPanelGroup("horizontal", "group");
+      store.addPanelGroup("vertical", "group");
+      const [, closing, remaining] = useEditorStore.getState().panelGroups;
+      store.setTabFilePath(
+        closing.id,
+        closing.activeTabId,
+        "/notes/closing.md",
+      );
+      store.setTabFilePath(
+        remaining.id,
+        remaining.activeTabId,
+        "/notes/remaining.md",
+      );
+      store.setActiveGroupId(closingActive ? closing.id : remaining.id);
+      vi.mocked(closeEditorTab).mockImplementationOnce(async (group, id) => {
+        useEditorStore.getState().removeTab(group, id);
+        return true;
+      });
+      render(
+        <>
+          <EditorTabBar groupId="group" />
+          <EditorTabBar groupId={closing.id} />
+          <EditorTabBar groupId={remaining.id} />
+        </>,
+      );
+      const tab = screen.getByRole("tab", { name: "closing.md" });
+      tab.focus();
+      fireEvent.keyDown(tab, { key: "Delete" });
+      expect(tab).not.toBeInTheDocument();
+      const selected = screen.getByRole("tab", {
+        name: closingActive ? "one.md" : "remaining.md",
+      });
+      await waitFor(() => expect(selected).toHaveFocus());
+    },
+  );
+
   it("leaves focus in the editor when a slow tab close completes", async () => {
     let finish!: () => void;
     vi.mocked(closeEditorTab).mockImplementationOnce(async (group, id) => {

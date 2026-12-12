@@ -274,11 +274,19 @@ export function EditorTabBar({
     if (!keyboardFocus || !list) return;
     // 关闭按钮、菜单和 Delete 键共用焦点恢复。异步保存期间切到正文时不能再抢回焦点。
     requestAnimationFrame(() => {
-      if (!list.isConnected || document.activeElement !== document.body) return;
-      const selected = list.querySelector<HTMLElement>(
+      if (document.activeElement !== document.body) return;
+      // 关闭分栏最后一个标签会卸载整条标签栏，按最新激活组寻找仍挂载的目标。
+      const activeGroup = useEditorStore.getState().activeGroupId;
+      const target = list.isConnected
+        ? list
+        : Array.from(
+            document.querySelectorAll<HTMLElement>("[data-editor-tab-group]"),
+          ).find((item) => item.dataset.editorTabGroup === activeGroup);
+      if (!target) return;
+      const selected = target.querySelector<HTMLElement>(
         '[role="tab"][aria-selected="true"]',
       );
-      (selected ?? list).focus({ preventScroll: true });
+      (selected ?? target).focus({ preventScroll: true });
     });
   };
 
@@ -473,6 +481,7 @@ export function EditorTabBar({
       {/* 标签页列表 */}
       <div
         ref={tabListRef}
+        data-editor-tab-group={groupId}
         role="tablist"
         aria-label="编辑器标签页"
         tabIndex={group.tabs.length === 0 ? 0 : undefined}
