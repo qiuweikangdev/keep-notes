@@ -177,6 +177,30 @@ describe("editor tab keyboard interaction", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("keeps the tab menu inside the viewport at the bottom-right edge and on resize", () => {
+    vi.stubGlobal("innerWidth", 520);
+    vi.stubGlobal("innerHeight", 370);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        return this.getAttribute("role") === "menu"
+          ? new DOMRect(0, 0, 180, 260)
+          : new DOMRect();
+      },
+    );
+    render(<EditorTabBar groupId="group" />);
+    fireEvent.contextMenu(screen.getAllByRole("tab")[1], {
+      clientX: 513,
+      clientY: 365,
+    });
+    const menu = screen.getByRole("menu");
+    expect(menu).toHaveStyle({ left: "336px", top: "106px" });
+    vi.stubGlobal("innerWidth", 340);
+    vi.stubGlobal("innerHeight", 230);
+    fireEvent(window, new Event("resize"));
+    expect(menu).toHaveStyle({ left: "156px", top: "4px" });
+    expect(menu).toHaveClass("overflow-y-auto");
+  });
+
   it("opens, navigates and dismisses the context menu without a mouse", () => {
     render(<EditorTabBar groupId="group" />);
     const tab = screen.getAllByRole("tab")[0];

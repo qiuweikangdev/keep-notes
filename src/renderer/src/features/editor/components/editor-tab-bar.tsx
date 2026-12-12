@@ -195,6 +195,28 @@ export function EditorTabBar({
     return () => list.removeEventListener("wheel", scrollTabs);
   }, [groupId]);
 
+  useLayoutEffect(() => {
+    const menu = contextMenuRef.current;
+    if (!contextMenu || !menu) return;
+    // 键盘菜单和鼠标菜单共用窗口坐标。异步出现 Git 操作时也要重新避让边缘。
+    const position = () => {
+      const { width, height } = menu.getBoundingClientRect();
+      menu.style.left = `${Math.max(4, Math.min(contextMenu.x, window.innerWidth - width - 4))}px`;
+      menu.style.top = `${Math.max(4, Math.min(contextMenu.y, window.innerHeight - height - 4))}px`;
+    };
+    position();
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(position);
+    observer?.observe(menu);
+    window.addEventListener("resize", position);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", position);
+    };
+  }, [contextMenu]);
+
   // 关闭右键菜单
   useEffect(() => {
     if (!contextMenu) return;
@@ -651,8 +673,11 @@ export function EditorTabBar({
                 }
                 if (event.key === "Tab") setContextMenu(null);
               }}
-              className="fixed z-[100] min-w-[180px] py-1"
+              className="fixed z-[100] overflow-y-auto py-1"
               style={{
+                minWidth: "min(180px, 100vw - 8px)",
+                maxWidth: "calc(100vw - 8px)",
+                maxHeight: "calc(100vh - 8px)",
                 left: contextMenu.x,
                 top: contextMenu.y,
                 backgroundColor: "var(--bg-secondary)",
