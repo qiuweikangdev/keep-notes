@@ -201,6 +201,29 @@ describe("EditorWorkspace split rich editor mount", () => {
     expect([source.selectionStart, source.selectionEnd]).toEqual([2, 2]);
   });
 
+  it("distinguishes invalid regexes from searches with no matches and recovers on edit", () => {
+    const state = useEditorStore.getState();
+    state.setTabMode("group-1", "tab-1", "source");
+    state.setTabContent("group-1", "tab-1", "[a]");
+    render(<EditorWorkspace groupId="group-1" tabId="tab-1" />);
+    act(() => editorFindController.open("group-1", "tab-1"));
+    const input = screen.getByRole("textbox", { name: "查找" });
+    fireEvent.change(input, { target: { value: "[" } });
+    expect(screen.getByRole("status")).toHaveTextContent("1/1");
+    fireEvent.click(screen.getByRole("button", { name: "使用正则表达式" }));
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription("正则无效");
+    fireEvent.click(screen.getByRole("button", { name: "展开替换" }));
+    const replace = screen.getByRole("button", { name: "替换全部匹配" });
+    expect(replace).toBeDisabled();
+    fireEvent.change(input, { target: { value: "[b]" } });
+    expect(input).not.toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("status")).toHaveTextContent("无结果");
+    fireEvent.change(input, { target: { value: "[a]" } });
+    expect(screen.getByRole("status")).toHaveTextContent("1/1");
+    expect(replace).toBeEnabled();
+  });
+
   it("never selects the text between separate matches", async () => {
     const state = useEditorStore.getState();
     state.setTabMode("group-1", "tab-1", "source");

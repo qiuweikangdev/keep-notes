@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -19,7 +20,7 @@ import {
 } from "lucide-react";
 
 import { Tooltip } from "@/components/ui/tooltip";
-import type { FindTextOptions } from "../lib/find-in-file";
+import { createTextMatcher, type FindTextOptions } from "../lib/find-in-file";
 import "./find-widget.css";
 
 interface FindWidgetProps {
@@ -171,6 +172,7 @@ export function FindWidget({
   onUndoReplace,
 }: FindWidgetProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const statusId = useId();
   const editingField = useRef(false);
   const [portalPosition, setPortalPosition] =
     useState<FindWidgetPosition | null>(null);
@@ -212,18 +214,25 @@ export function FindWidget({
 
   if (!isOpen) return null;
 
-  const resultText = query
-    ? matchCount > 0
-      ? `${activeIndex + 1}/${matchCount}`
-      : "无结果"
-    : "";
+  // 正则语法错误与没有匹配项分开反馈，避免沿用上一轮高亮的命中数。
+  const invalidPattern = Boolean(
+    query && options.useRegex && !createTextMatcher(query, options),
+  );
+  const hasMatches = !invalidPattern && matchCount > 0;
+  const resultText = invalidPattern
+    ? "正则无效"
+    : query
+      ? matchCount > 0
+        ? `${activeIndex + 1}/${matchCount}`
+        : "无结果"
+      : "";
 
   const updateOption = (key: keyof FindTextOptions) => {
     onOptionsChange({ ...options, [key]: !options[key] });
   };
 
   const replace = (all: boolean) => {
-    if (!matchCount) return;
+    if (!hasMatches) return;
     editingField.current = false;
     if (all) onReplaceAll();
     else onReplaceCurrent();
@@ -233,7 +242,7 @@ export function FindWidget({
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
       event.preventDefault();
-      onStep(event.shiftKey ? -1 : 1);
+      if (hasMatches) onStep(event.shiftKey ? -1 : 1);
     }
   };
 
@@ -294,6 +303,8 @@ export function FindWidget({
               value={query}
               placeholder="查找"
               aria-label="查找"
+              aria-invalid={invalidPattern}
+              aria-describedby={statusId}
               autoComplete="off"
               spellCheck={false}
               className="h-6 min-w-0 flex-1 rounded border border-[var(--border-color)] bg-[var(--bg-primary)] px-2 text-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent-color)]"
@@ -327,22 +338,23 @@ export function FindWidget({
               </IconButton>
             </div>
             <span
+              id={statusId}
               role="status"
               aria-live="polite"
-              className="min-w-11 shrink-0 whitespace-nowrap text-center text-xs tabular-nums text-[var(--text-secondary)]"
+              className={`min-w-11 shrink-0 whitespace-nowrap text-center text-xs tabular-nums ${invalidPattern ? "text-[var(--danger-color)]" : "text-[var(--text-secondary)]"}`}
             >
               {resultText}
             </span>
             <IconButton
               label="上一个匹配"
-              disabled={matchCount === 0}
+              disabled={!hasMatches}
               onClick={() => onStep(-1)}
             >
               ↑
             </IconButton>
             <IconButton
               label="下一个匹配"
-              disabled={matchCount === 0}
+              disabled={!hasMatches}
               onClick={() => onStep(1)}
             >
               ↓
@@ -354,7 +366,7 @@ export function FindWidget({
                   ? "无法选中多个分散的区域，可使用替换全部匹配"
                   : undefined
               }
-              disabled={!canSelectAllMatches || matchCount === 0}
+              disabled={!canSelectAllMatches || !hasMatches}
               onClick={onSelectAllMatches}
             >
               <List className="h-4 w-4" />
@@ -385,14 +397,14 @@ export function FindWidget({
               <div className="flex shrink-0 items-center gap-1">
                 <IconButton
                   label="替换当前匹配"
-                  disabled={matchCount === 0}
+                  disabled={!hasMatches}
                   onClick={() => replace(false)}
                 >
                   <Replace className="h-4 w-4" />
                 </IconButton>
                 <IconButton
                   label="替换全部匹配"
-                  disabled={matchCount === 0}
+                  disabled={!hasMatches}
                   onClick={() => replace(true)}
                 >
                   <ReplaceAll className="h-4 w-4" />

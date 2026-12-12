@@ -24,20 +24,29 @@ function buildSearchPattern(query: string, options: FindTextOptions): RegExp {
   return new RegExp(wholeWordSource, options.wholeWord ? flags + "u" : flags);
 }
 
+export function createTextMatcher(
+  query: string,
+  options: FindTextOptions = {},
+): ((text: string) => TextMatch[]) | null {
+  if (!query) return null;
+  try {
+    const pattern = buildSearchPattern(query, options);
+    return (text) => matchText(text, pattern);
+  } catch {
+    return null;
+  }
+}
+
 export function findTextMatches(
   text: string,
   query: string,
   options: FindTextOptions = {},
 ): TextMatch[] {
-  if (!query) return [];
+  return createTextMatcher(query, options)?.(text) ?? [];
+}
 
-  let pattern: RegExp;
-  try {
-    pattern = buildSearchPattern(query, options);
-  } catch {
-    return [];
-  }
-
+function matchText(text: string, pattern: RegExp): TextMatch[] {
+  pattern.lastIndex = 0;
   const matches: TextMatch[] = [];
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(text)) !== null) {
