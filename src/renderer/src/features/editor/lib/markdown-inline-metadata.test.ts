@@ -8,6 +8,48 @@ import {
 } from "./markdown";
 
 describe("inline Markdown source metadata", () => {
+  it.each(["List<T>", "a<b", "List`<T>`", "<span>demo</span>"])(
+    "keeps heading and list structure around %s",
+    async (value) => {
+      const editor = BlockNoteEditor.create({ schema: editorSchema });
+      const blocks = await parseMarkdown(
+        editor,
+        "## " + value + "\n- **first**\n- next\n",
+      );
+      expect(blocks.map((block) => block.type)).toEqual([
+        "heading",
+        "bulletListItem",
+        "bulletListItem",
+      ]);
+      expect(blocks[1].content).toMatchObject([
+        { text: "first", styles: { bold: true } },
+      ]);
+      expect(blocks[0].content).toEqual(
+        value.includes("`")
+          ? [
+              { type: "text", text: "List", styles: {} },
+              { type: "text", text: "<T>", styles: { code: true } },
+            ]
+          : [{ type: "text", text: value, styles: {} }],
+      );
+    },
+  );
+  it("retains a table containing generic types after editing another paragraph", async () => {
+    const editor = BlockNoteEditor.create({ schema: editorSchema });
+    const source =
+      "| k | v |\n| --- | --- |\n| 1 | List<T> |\n| 2 | test |\n\nOld\n";
+    const blocks = await parseMarkdown(editor, source);
+    expect(blocks[0].content).toMatchObject({
+      rows: [{}, { cells: [{}, { content: [{ text: "List<T>" }] }] }, {}],
+    });
+    const baseline = await serializeMarkdown(editor, blocks);
+    const saved = preserveMarkdownSource(
+      source,
+      baseline,
+      baseline.replace("Old", "New"),
+    );
+    expect(saved).toBe(source.replace("Old", "New"));
+  });
   it.each([{ url: "new.png" }, { name: "updated" }])(
     "persists changes to a single image %j",
     async (props) => {

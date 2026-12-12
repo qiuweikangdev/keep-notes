@@ -1695,6 +1695,7 @@ function isMarkupTagOpener(source: string, offset: number): boolean {
 function lineContainsMarkupForParser(
   source: string,
   inlineCodeFenceLength: { current: number },
+  protectInline: (offset: number) => void,
   allowTableBreaks = false,
 ): boolean {
   for (let offset = 0; offset < source.length; ) {
@@ -1722,7 +1723,10 @@ function lineContainsMarkupForParser(
         offset += tableBreak[0].length;
         continue;
       }
-      return true;
+      // 只有行首标签才启动整段源码保护。泛型或行内 HTML 只需隐藏左尖括号，
+      // 否则标题符、表格竖线和后续列表也会被当作普通正文。
+      if (offset === source.search(/\S/u)) return true;
+      protectInline(offset);
     }
     offset += 1;
   }
@@ -1739,6 +1743,7 @@ interface ProtectedMarkup {
 function protectMarkupForParser(markdown: string): ProtectedMarkup {
   const lines = splitMarkdownLines(markdown);
   const inlineCodeFenceLength = { current: 0 };
+  const inlineOffsets = new Map<MarkdownLine, Set<number>>();
   const protectedLines: boolean[] = [];
   let openingFence: string | null = null;
   let markupBlockActive = false;
@@ -1785,6 +1790,11 @@ function protectMarkupForParser(markdown: string): ProtectedMarkup {
       lineContainsMarkupForParser(
         line.text,
         inlineCodeFenceLength,
+        (offset) => {
+          const offsets = inlineOffsets.get(line) ?? new Set<number>();
+          offsets.add(offset);
+          inlineOffsets.set(line, offsets);
+        },
         /^\s*\|.*\|\s*$/u.test(line.text),
       )
     ) {
@@ -1793,7 +1803,7 @@ function protectMarkupForParser(markdown: string): ProtectedMarkup {
     protectedLines.push(markupBlockActive);
   }
 
-  if (!protectedLines.includes(true)) {
+  if (!protectedLines.includes(true) && !inlineOffsets.size) {
     return { continuationMarker: "", markdown, replacements: new Map() };
   }
 
@@ -1823,6 +1833,13 @@ function protectMarkupForParser(markdown: string): ProtectedMarkup {
   };
   const protectedMarkdown = lines
     .map((line, index) => {
+      const offsets = inlineOffsets.get(line);
+      if (offsets) {
+        const text = line.text.replace(/</gu, (value, offset: number) =>
+          offsets.has(offset) ? encodeCharacter(value) : value,
+        );
+        return text + line.ending;
+      }
       if (!protectedLines[index]) return `${line.text}${line.ending}`;
 
       const prefix = protectedLines[index - 1] ? continuationMarker : "";
