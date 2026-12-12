@@ -1,6 +1,9 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { EditorView } from "@tiptap/pm/view";
 import { closeHistory, undo } from "@tiptap/pm/history";
+import { EditorView as CodeMirrorView } from "@codemirror/view";
+import { foldedRanges } from "@codemirror/language";
+import { revealEditorCodeMatch } from "./editor-code-viewport";
 import type { RichBlockNoteRuntime } from "../components/blocknote-editor";
 import { findTextMatches, type FindTextOptions } from "./find-in-file";
 
@@ -45,10 +48,44 @@ export function findRichMatches(
   return matches;
 }
 
+export function revealCodeHit(view: EditorView, match: RichMatch) {
+  if (match.codePos === undefined || view.isDestroyed) return;
+  const block = view.nodeDOM(match.codePos);
+  if (!(block instanceof HTMLElement)) return;
+  const start = match.codePos + 1;
+  revealEditorCodeMatch(block, match.from - start, match.to - start);
+}
+
 export function richMatchRange(view: EditorView, match: RichMatch) {
   if (view.isDestroyed || match.to > view.state.doc.content.size) return;
-  const start = view.domAtPos(match.from, 1);
-  const end = view.domAtPos(match.to, -1);
+  let surface: EditorView | CodeMirrorView = view;
+  let base = 0;
+  if (match.codePos !== undefined) {
+    const block = view.nodeDOM(match.codePos);
+    if (!(block instanceof HTMLElement)) return;
+    const dom = block.querySelector<HTMLElement>(".cm-editor");
+    const cm = dom && CodeMirrorView.findFromDOM(dom);
+    if (!cm) return;
+    base = match.codePos + 1;
+    // 不给折叠占位符和虚拟行绘制命中，滚动到对应行后再按当前 DOM 取坐标。
+    if (
+      match.from - base < cm.viewport.from ||
+      match.to - base > cm.viewport.to
+    )
+      return;
+    let hidden = false;
+    foldedRanges(cm.state).between(
+      match.from - base,
+      match.to - base,
+      (from, to) => {
+        if (from < match.to - base && to > match.from - base) hidden = true;
+      },
+    );
+    if (hidden) return;
+    surface = cm;
+  }
+  const start = surface.domAtPos(match.from - base, 1);
+  const end = surface.domAtPos(match.to - base, -1);
   const range = document.createRange();
   range.setStart(start.node, start.offset);
   range.setEnd(end.node, end.offset);

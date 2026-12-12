@@ -9,6 +9,8 @@ import {
   screen,
 } from "@testing-library/react";
 import { createElement as h } from "react";
+import { EditorView as CodeMirrorView } from "@codemirror/view";
+import { foldEffect, foldedRanges } from "@codemirror/language";
 
 import { useEditorStore } from "@/store/editor.store";
 import { useElectron } from "@/hooks/use-electron";
@@ -191,6 +193,27 @@ it("富文本按可见文字替换，保留同名链接目标，支持撤销与�
   expect(disk).toContain("](./demo.md)");
   expect(disk).toContain("可见 all");
   expect(disk).toContain("**abc**def");
+});
+
+it("折叠中的代码仍计入查找，定位时展开并保留查找框焦点", async () => {
+  await mountEditor(false, "```js\nif (ok) {\n  yes()\n}\n```");
+  const runtime = richDocumentSessionManager.getRuntime(path)!;
+  const dom = runtime.surface.querySelector<HTMLElement>(".cm-editor")!;
+  const view = CodeMirrorView.findFromDOM(dom)!;
+  const doc = view.state.doc;
+  view.dispatch({
+    effects: foldEffect.of({ from: doc.line(1).to, to: doc.line(3).from }),
+  });
+  expect(foldedRanges(view.state).size).toBe(1);
+  act(() => editorFindController.open("g", "t"));
+  const search = screen.getByPlaceholderText("查找");
+  search.focus();
+  fireEvent.change(search, { target: { value: "yes" } });
+  await tick(80);
+  expect(screen.getByText("1/1")).toBeInTheDocument();
+  expect(foldedRanges(view.state).size).toBe(0);
+  expect(search).toHaveFocus();
+  expect(view.state.doc).toBe(doc);
 });
 
 it("大文档第二次输入尚未保存时保留关窗保护", async () => {

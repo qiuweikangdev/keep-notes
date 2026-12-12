@@ -44,6 +44,7 @@ import type { RichBlockNoteRuntime } from "./blocknote-editor";
 import {
   findRichMatches,
   replaceRichMatches,
+  revealCodeHit,
   richMatchRange,
   undoRichReplacement,
 } from "../lib/rich-find";
@@ -252,18 +253,6 @@ export function EditorWorkspace({
       if (!root) return;
       const view = richRuntime.editor?.prosemirrorView;
       if (view && view.state.doc !== richDoc) return;
-      const ranges = view
-        ? richMatches.map((match) => richMatchRange(view, match))
-        : collectEditorFindRanges(root, findQuery, findOptions);
-      if (!view) setRichMatchCount(ranges.length);
-      // Electron 在可移动的富文本表面中可能暴露 Highlight API 却不实际绘制，
-      // 覆盖层是唯一渲染来源，确保每个匹配项都能稳定显示。
-      clearEditorFindHighlights();
-      clearFallbackHighlights = renderEditorFindHighlightFallback(
-        root,
-        ranges,
-        activeFindIndex,
-      );
       // 正文更新只刷新高亮；用户修改查询或切换匹配项时才移动视口。
       const scrollTarget = JSON.stringify([
         tabDocumentPath,
@@ -274,10 +263,34 @@ export function EditorWorkspace({
         activeFindIndex,
         navigationRequest,
       ]);
-      if (findScrollTargetRef.current !== scrollTarget) {
+      const navigate = findScrollTargetRef.current !== scrollTarget;
+      const active = richMatches[activeFindIndex];
+      if (navigate && view && active) revealCodeHit(view, active);
+      const ranges = view
+        ? richMatches.map((match) => richMatchRange(view, match))
+        : collectEditorFindRanges(root, findQuery, findOptions);
+      if (!view) setRichMatchCount(ranges.length);
+      if (navigate) {
         findScrollTargetRef.current = scrollTarget;
         scrollRangeIntoView(ranges[activeFindIndex]);
       }
+      // 正文 Range 可以复用，代码行会随 CodeMirror 的滚动而重建。
+      const codeIndices = richMatches.flatMap((match, i) =>
+        match.codePos === undefined ? [] : [i],
+      );
+      clearEditorFindHighlights();
+      clearFallbackHighlights = renderEditorFindHighlightFallback(
+        root,
+        view && codeIndices.length
+          ? () => {
+              if (view.isDestroyed || view.state.doc !== richDoc) return [];
+              for (const i of codeIndices)
+                ranges[i] = richMatchRange(view, richMatches[i]);
+              return ranges;
+            }
+          : ranges,
+        activeFindIndex,
+      );
     });
 
     return () => {
