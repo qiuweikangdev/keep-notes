@@ -150,7 +150,7 @@ describe("markdown source editor surface styles", () => {
 
   it("marks source mode with a restrained outer border", () => {
     expect(stylesheet).toMatch(
-      /\.editor-source-pane\s*\{[\s\S]*border:\s*1px solid color-mix\(\s*in srgb,\s*var\(--border-color\) 70%,\s*var\(--text-secondary\)\s*\);/,
+      /\.editor-source-pane\s*\{[^}]*border:\s*1px solid\s+color-mix\(\s*in srgb,\s*var\(--border-color\) 70%,\s*var\(--text-secondary\)\s*\);/,
     );
   });
 });
