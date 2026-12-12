@@ -7,12 +7,18 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { QuickEditorWindowContent } from "@shared/types";
+import { undoDepth } from "@tiptap/pm/history";
+import type { EditorView } from "@tiptap/pm/view";
+import type {
+  CloseSaveSnapshot,
+  QuickEditorWindowContent,
+} from "@shared/types";
 import { QuickEditorWindow } from "./quick-editor-window";
 
 const gate = vi.hoisted(() => ({
   remoteReady: null as Promise<void> | null,
   rejectParseFor: null as string | null,
+  rejectSerialization: false,
 }));
 vi.mock("../lib/markdown", async (importOriginal) => {
   const original = await importOriginal<typeof import("../lib/markdown")>();
@@ -24,6 +30,12 @@ vi.mock("../lib/markdown", async (importOriginal) => {
       if (args[1] === "REMOTE" && gate.remoteReady) await gate.remoteReady;
       if (args[1] === gate.rejectParseFor) throw new Error("parse failed");
       return original.parseMarkdown(...args);
+    },
+    serializeMarkdown: async (
+      ...args: Parameters<typeof original.serializeMarkdown>
+    ) => {
+      if (gate.rejectSerialization) throw new Error("serialization failed");
+      return original.serializeMarkdown(...args);
     },
   };
 });
@@ -38,10 +50,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
   gate.remoteReady = null;
   gate.rejectParseFor = null;
+  gate.rejectSerialization = false;
   Reflect.deleteProperty(document, "elementsFromPoint");
 });
 
-async function renderSource() {
+function renderQuickEditor(
+  content = "INITIAL",
+  source: QuickEditorWindowContent["source"] = {
+    groupId: "audit-group",
+    tabId: "audit-tab",
+    filePath: null,
+    temporaryTitle: "草稿",
+  },
+) {
   Object.defineProperty(document, "elementsFromPoint", {
     configurable: true,
     value: () => [],
@@ -52,30 +73,101 @@ async function renderSource() {
     removeEventListener: vi.fn(),
   }));
   let receive!: (content: QuickEditorWindowContent) => void;
-  const source = { groupId: "audit-group", tabId: "audit-tab", filePath: null };
   const sync = vi.fn();
+  const updateDirtyState = vi.fn();
   vi.stubGlobal("electronAPI", {
     getQuickEditorCollapsed: async () => false,
     setQuickEditorCollapsed: async (collapsed: boolean) => collapsed,
     onQuickEditorInitialContent: (
       callback: (content: QuickEditorWindowContent) => void,
     ) => {
-      callback({ content: "INITIAL", source });
+      callback({ content, source });
       return () => {};
     },
     onQuickEditorContentUpdated: (callback: typeof receive) => {
       receive = callback;
       return () => {};
     },
-    updateDirtyState: vi.fn(),
+    updateDirtyState,
     syncQuickEditorContent: sync,
   });
   render(<QuickEditorWindow />);
+  const bridge = window as unknown as Window & {
+    __getQuickEditorContent: () => Promise<string>;
+    __getNextDirtyEditor: () => Promise<CloseSaveSnapshot | null>;
+  };
+  return { source, receive, sync, updateDirtyState, bridge };
+}
+
+async function renderSource() {
+  const context = renderQuickEditor();
   await screen.findByText("INITIAL");
   fireEvent.click(screen.getByRole("button", { name: "切换模式" }));
   const input = await screen.findByRole("textbox", { name: "Markdown 源码" });
-  return { input, source, receive, sync };
+  return { input, ...context };
 }
+
+it("preserves an unparsed initial draft for editing, closing and retry", async () => {
+  const raw = "# 原文\n\n- 原始内容\n";
+  gate.rejectParseFor = raw;
+  const { bridge, updateDirtyState, sync } = renderQuickEditor(raw);
+  const input = await screen.findByRole("textbox", { name: "Markdown 源码" });
+  expect(input).toHaveValue(raw);
+  expect(screen.getByRole("alert")).toHaveTextContent("富文本加载失败");
+  expect(updateDirtyState).toHaveBeenLastCalledWith(true);
+  expect(await bridge.__getNextDirtyEditor()).toMatchObject({
+    content: raw,
+    defaultFileName: "草稿",
+  });
+  gate.rejectParseFor = null;
+  fireEvent.click(screen.getByRole("button", { name: "重试富文本" }));
+  await screen.findByText("原始内容");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(await bridge.__getQuickEditorContent()).toBe(raw);
+  expect(sync).not.toHaveBeenCalled();
+  const view = (Reflect.get(window, "ProseMirror") as { view: EditorView })
+    .view;
+  expect(undoDepth(view.state)).toBe(0);
+});
+
+it("shows a failed live snapshot instead of the previous document and keeps the linked file", async () => {
+  const linked = { groupId: "g", tabId: "t", filePath: "/notes/linked.md" };
+  const { bridge, receive, sync, updateDirtyState } = renderQuickEditor(
+    "INITIAL",
+    linked,
+  );
+  await screen.findByText("INITIAL");
+  gate.rejectSerialization = true;
+  act(() => receive({ content: "# REMOTE\n", source: linked }));
+  const input = await screen.findByRole("textbox", { name: "Markdown 源码" });
+  expect(input).toHaveValue("# REMOTE\n");
+  expect(screen.getByRole("alert")).toHaveTextContent("富文本加载失败");
+  expect(await bridge.__getQuickEditorContent()).toBe("# REMOTE\n");
+  expect(updateDirtyState).toHaveBeenLastCalledWith(false);
+  expect(await bridge.__getNextDirtyEditor()).toBeNull();
+  expect(sync).not.toHaveBeenCalled();
+  gate.rejectSerialization = false;
+  fireEvent.change(input, { target: { value: "LOCAL" } });
+  expect(sync).toHaveBeenLastCalledWith({ content: "LOCAL", source: linked });
+});
+
+it("exposes the incoming snapshot while parsing and ignores a stale failure after typing in rich text", async () => {
+  let release!: () => void;
+  gate.remoteReady = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  gate.rejectParseFor = "REMOTE";
+  const { bridge } = renderQuickEditor("REMOTE", null);
+  expect(await bridge.__getQuickEditorContent()).toBe("REMOTE");
+  const view = (Reflect.get(window, "ProseMirror") as { view: EditorView })
+    .view;
+  act(() => view.dispatch(view.state.tr.insertText("LOCAL")));
+  await act(async () => {
+    release();
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(await bridge.__getQuickEditorContent()).toBe("LOCAL\n");
+});
 
 it("keeps source edits visible after a failed mode switch and retries the latest content", async () => {
   const { input, source, sync } = await renderSource();

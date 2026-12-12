@@ -247,6 +247,8 @@ export function QuickEditorWindow() {
   const sourceRef = useRef<QuickEditorWindowContent["source"]>(null);
   const sourceMarkdownRef = useRef("");
   const sourceModeRichSnapshotRef = useRef<string | null>(null);
+  const pendingMarkdownRef = useRef<string | null>(null);
+  const applyingSnapshotRef = useRef(false);
   const lastSyncedContentRef = useRef<string | null>(null);
   const serializedBaselineRef = useRef<string | null>(null);
   const syncRevisionRef = useRef(0);
@@ -562,12 +564,14 @@ export function QuickEditorWindow() {
 
   const syncContentToSource = useCallback(() => {
     if (editorMode === "source") return;
+    // 未关联的草稿也可能在初次解析结束前收到用户输入。
+    const revision = ++syncRevisionRef.current;
+    pendingMarkdownRef.current = null;
     const source = sourceRef.current;
     const sourceContent = lastSyncedContentRef.current;
     const baseline = serializedBaselineRef.current;
     if (!source) return;
 
-    const revision = ++syncRevisionRef.current;
     void serializeMarkdown(editor, editor.document).then((serialized) => {
       if (revision !== syncRevisionRef.current) {
         return;
@@ -600,6 +604,8 @@ export function QuickEditorWindow() {
   );
 
   const getCurrentEditorContent = useCallback(async () => {
+    // 关闭窗口可能早于解析完成，此时持久化收到的原文，不能读空白占位或上一版正文。
+    if (pendingMarkdownRef.current !== null) return pendingMarkdownRef.current;
     if (editorMode === "source") return sourceMarkdownRef.current;
 
     const serialized = await serializeMarkdown(editor, editor.document);
@@ -619,33 +625,73 @@ export function QuickEditorWindow() {
     [],
   );
 
-  const applyRestoredContent = useCallback(
-    async (content: string, source: QuickEditorWindowContent["source"]) => {
-      const revision = ++syncRevisionRef.current;
+  const loadRichSnapshot = useCallback(
+    async (content: string, revision: number, resetHistory: boolean) => {
       const blocks = await parseMarkdown(editor, content);
+      if (revision !== syncRevisionRef.current) return;
       const baseline = await serializeMarkdown(editor, blocks);
       if (revision !== syncRevisionRef.current) return;
 
+      applyingSnapshotRef.current = true;
+      try {
+        // 初始加载及失败后的重试不能撤回到空白占位或上一份文档。
+        if (resetHistory) {
+          runWithoutRichTextUndoHistory(editor, () =>
+            editor.replaceBlocks(editor.document, blocks),
+          );
+          resetRichTextUndoHistory(editor);
+        } else {
+          editor.replaceBlocks(editor.document, blocks);
+        }
+      } finally {
+        applyingSnapshotRef.current = false;
+      }
+      // 只有快照确实写入富文本后，才允许下次切换复用它。
+      sourceModeRichSnapshotRef.current = content;
+      serializedBaselineRef.current = baseline;
+      lastSyncedContentRef.current = content;
+      pendingMarkdownRef.current = null;
+      setRichLoadFailed(false);
+    },
+    [editor],
+  );
+
+  const applyIncomingContent = useCallback(
+    async ({ content, source }: QuickEditorWindowContent, initial = false) => {
+      const revision = ++syncRevisionRef.current;
+      pendingMarkdownRef.current = content;
+      replacementUndoStackRef.current.clear();
+      sourceMarkdownRef.current = content;
+      setSourceMarkdown(content);
       sourceRef.current = source;
       setLinkedFilePath(source?.filePath ?? null);
       setLinkedRepositoryRoot(source?.repositoryRoot ?? null);
-      lastSyncedContentRef.current = content;
-      serializedBaselineRef.current = baseline;
-      replacementUndoStackRef.current.clear();
-      sourceMarkdownRef.current = content;
-      sourceModeRichSnapshotRef.current = content;
-      setSourceMarkdown(content);
-      editor.replaceBlocks(editor.document, blocks);
       syncDirtyState(hasUnsavedQuickEditorContent(content, source));
+
+      try {
+        await loadRichSnapshot(content, revision, initial);
+      } catch {
+        if (revision !== syncRevisionRef.current) return false;
+        // 解析、建立基线或应用失败都必须展示这次收到的原文，不能复用旧文档。
+        sourceModeRichSnapshotRef.current = null;
+        serializedBaselineRef.current = null;
+        lastSyncedContentRef.current = content;
+        setOutlineVisibility(false);
+        setRichLoadFailed(true);
+        setEditorMode("source");
+      }
+      return revision === syncRevisionRef.current;
     },
-    [editor, syncDirtyState],
+    [loadRichSnapshot, setOutlineVisibility, syncDirtyState],
   );
 
   const handleSourceChange = useCallback(
     (content: string) => {
       // 本地源码输入同样推进版本，丢弃输入前已开始解析的远端快照。
       syncRevisionRef.current += 1;
-      const previousContent = lastSyncedContentRef.current;
+      const previousContent =
+        pendingMarkdownRef.current ?? lastSyncedContentRef.current;
+      pendingMarkdownRef.current = null;
       const source = sourceRef.current;
       sourceMarkdownRef.current = content;
       setSourceMarkdown(content);
@@ -658,14 +704,17 @@ export function QuickEditorWindow() {
   );
 
   useEditorChange(() => {
-    syncDirtyState(
-      hasMeaningfulQuickEditorContent(
-        editor.document as unknown as QuickEditorBlock[],
-      ),
-    );
+    // 载入快照时不把文档替换当作本地输入，避免回写来源和改变未保存状态。
+    if (!applyingSnapshotRef.current) {
+      syncDirtyState(
+        hasMeaningfulQuickEditorContent(
+          editor.document as unknown as QuickEditorBlock[],
+        ),
+      );
+      syncContentToSource();
+    }
     // 查找直接读取可见文档，无需为独立浮窗的每次输入额外序列化 Markdown。
     if (isFindOpenRef.current) refreshFind((previous) => previous + 1);
-    syncContentToSource();
     handleOutlineDocumentChange();
   }, editor);
 
@@ -1141,56 +1190,18 @@ export function QuickEditorWindow() {
   }, [editor, editorMode, isCollapsed, isCollapseStateReady]);
 
   useEffect(() => {
-    let cancelled = false;
-
-    // 标签页打开的浮窗需要在编辑器就绪后解析初始 Markdown 快照。
-    const applyInitialContent = async (
-      initialContent: QuickEditorWindowContent,
-    ) => {
-      if (cancelled) return;
-      const revision = ++syncRevisionRef.current;
-      try {
-        const blocks = await parseMarkdown(editor, initialContent.content);
-        const baseline = await serializeMarkdown(editor, blocks);
-        if (cancelled || revision !== syncRevisionRef.current) return;
-
-        sourceRef.current = initialContent.source;
-        setLinkedFilePath(initialContent.source?.filePath ?? null);
-        setLinkedRepositoryRoot(initialContent.source?.repositoryRoot ?? null);
-        lastSyncedContentRef.current = initialContent.content;
-        serializedBaselineRef.current = baseline;
-        replacementUndoStackRef.current.clear();
-        sourceMarkdownRef.current = initialContent.content;
-        sourceModeRichSnapshotRef.current = initialContent.content;
-        setSourceMarkdown(initialContent.content);
-        // 打开文档只建立初始基线，不能撤回到空白占位或上一次浮窗的文档。
-        runWithoutRichTextUndoHistory(editor, () =>
-          editor.replaceBlocks(editor.document, blocks),
-        );
-        resetRichTextUndoHistory(editor);
-        // 未命名标签虽有关联来源，但没有可落盘路径，关闭时仍需进入保存确认。
-        syncDirtyState(
-          hasUnsavedQuickEditorContent(
-            initialContent.content,
-            initialContent.source,
-          ),
-        );
-      } catch {
-        // Markdown 解析失败时保留空白编辑器，避免浮窗初始化中断。
-      }
-    };
-
-    const unsubscribe = window.electronAPI.onQuickEditorInitialContent(
-      (initialContent) => {
-        void applyInitialContent(initialContent);
-      },
+    const unsubscribeInitial = window.electronAPI.onQuickEditorInitialContent(
+      (content) => void applyIncomingContent(content, true),
     );
-
+    const unsubscribeLive = window.electronAPI.onQuickEditorContentUpdated(
+      (content) => void applyIncomingContent(content),
+    );
     return () => {
-      cancelled = true;
-      unsubscribe();
+      syncRevisionRef.current += 1;
+      unsubscribeInitial();
+      unsubscribeLive();
     };
-  }, [editor, syncDirtyState]);
+  }, [applyIncomingContent]);
 
   useEffect(() => {
     let active = true;
@@ -1211,45 +1222,6 @@ export function QuickEditorWindow() {
       active = false;
     };
   }, [linkedFilePath, linkedRepositoryRoot]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const applyLiveContent = async (content: QuickEditorWindowContent) => {
-      if (cancelled) return;
-      const revision = ++syncRevisionRef.current;
-      try {
-        const blocks = await parseMarkdown(editor, content.content);
-        const baseline = await serializeMarkdown(editor, blocks);
-        if (cancelled || revision !== syncRevisionRef.current) return;
-
-        sourceRef.current = content.source;
-        setLinkedFilePath(content.source?.filePath ?? null);
-        setLinkedRepositoryRoot(content.source?.repositoryRoot ?? null);
-        lastSyncedContentRef.current = content.content;
-        serializedBaselineRef.current = baseline;
-        replacementUndoStackRef.current.clear();
-        sourceMarkdownRef.current = content.content;
-        sourceModeRichSnapshotRef.current = content.content;
-        setSourceMarkdown(content.content);
-        editor.replaceBlocks(editor.document, blocks);
-        syncDirtyState(
-          hasUnsavedQuickEditorContent(content.content, content.source),
-        );
-      } catch {
-        // Markdown 解析失败时保留当前编辑器，避免实时同步中断。
-      }
-    };
-    const unsubscribe = window.electronAPI.onQuickEditorContentUpdated(
-      (content) => {
-        void applyLiveContent(content);
-      },
-    );
-
-    return () => {
-      cancelled = true;
-      unsubscribe();
-    };
-  }, [editor, syncDirtyState]);
 
   const handleReturnToApplication = useCallback(async () => {
     if (returnInProgressRef.current) return;
@@ -1374,21 +1346,20 @@ export function QuickEditorWindow() {
       return;
     }
 
+    let restoredContent: string;
     try {
-      const restoredContent = await window.electronAPI.readFile(
-        source.filePath,
-      );
-      await applyRestoredContent(restoredContent, source);
-      window.electronAPI.syncQuickEditorContent({
-        content: restoredContent,
-        source,
-      });
+      restoredContent = await window.electronAPI.readFile(source.filePath);
     } catch {
       // 未追踪文件回滚后会被删除，浮窗转为未关联的空白草稿，不能重新同步写回。
-      await applyRestoredContent("", null);
+      await applyIncomingContent({ content: "", source: null });
+      return;
+    }
+    const restored = { content: restoredContent, source };
+    if (await applyIncomingContent(restored)) {
+      window.electronAPI.syncQuickEditorContent(restored);
     }
   }, [
-    applyRestoredContent,
+    applyIncomingContent,
     getCurrentEditorContent,
     getGitHeadContent,
     showToast,
@@ -1396,9 +1367,12 @@ export function QuickEditorWindow() {
 
   const handleToggleEditorMode = useCallback(async () => {
     if (editorMode === "rich") {
+      const revision = syncRevisionRef.current;
       const content = await getCurrentEditorContent();
+      if (revision !== syncRevisionRef.current) return;
       sourceMarkdownRef.current = content;
-      sourceModeRichSnapshotRef.current = content;
+      sourceModeRichSnapshotRef.current =
+        pendingMarkdownRef.current === null ? content : null;
       setSourceMarkdown(content);
       closeFindWidget();
       setOutlineVisibility(false);
@@ -1409,20 +1383,21 @@ export function QuickEditorWindow() {
     const revision = ++syncRevisionRef.current;
     const sourceContent = sourceMarkdownRef.current;
     // 源码未编辑时复用原富文本文档，避免仅切换模式就生成整篇替换的撤销记录。
-    if (sourceContent === sourceModeRichSnapshotRef.current) {
+    if (
+      pendingMarkdownRef.current === null &&
+      sourceContent === sourceModeRichSnapshotRef.current
+    ) {
       setRichLoadFailed(false);
       setEditorMode("rich");
       return;
     }
     try {
-      const blocks = await parseMarkdown(editor, sourceContent);
-      const baseline = await serializeMarkdown(editor, blocks);
+      await loadRichSnapshot(
+        sourceContent,
+        revision,
+        sourceModeRichSnapshotRef.current === null,
+      );
       if (revision !== syncRevisionRef.current) return;
-
-      lastSyncedContentRef.current = sourceContent;
-      serializedBaselineRef.current = baseline;
-      editor.replaceBlocks(editor.document, blocks);
-      setRichLoadFailed(false);
       setEditorMode("rich");
     } catch {
       // 只提示当前版本的失败，重试时仍从源码输入框读取最新内容。
@@ -1431,7 +1406,7 @@ export function QuickEditorWindow() {
     }
   }, [
     closeFindWidget,
-    editor,
+    loadRichSnapshot,
     editorMode,
     getCurrentEditorContent,
     setOutlineVisibility,
