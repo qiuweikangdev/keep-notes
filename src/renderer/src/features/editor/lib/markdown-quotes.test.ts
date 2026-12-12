@@ -24,6 +24,11 @@ describe("structured Markdown quotes", () => {
     ["task", "> Intro\n>\n> - [x] Done\n> - [ ] Todo\n", "checkListItem"],
     ["code", "> Intro\n>\n> ```js\n> const a = 1;\n> ```\n", "codeBlock"],
     [
+      "diff",
+      "> Intro\n>\n> ```diff\n> + new\n> - old\n> * test\n> ```\n",
+      "codeBlock",
+    ],
+    [
       "table",
       "> Intro\n>\n> | A | B |\n> | --- | --- |\n> | one | two |\n",
       "table",

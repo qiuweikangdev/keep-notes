@@ -3491,13 +3491,19 @@ async function serializeQuoteListBlocks<TBlock>(
       { ...quote, children: [] } as TBlock,
     ]);
     const listMarkdown = await serializeQuoteListBlocks(serializer, children);
+    // 引用的子块也可能是代码。只规范化解析器识别出的列表项，保留 diff 等代码中的行首符号。
+    const itemLines = new Set(
+      listMarkdownParser
+        .parse(listMarkdown, {})
+        .filter((token) => token.type === "list_item_open")
+        .map((token) => token.map?.[0]),
+    );
     const quotedList = listMarkdown
       .trimEnd()
       .split("\n")
-      .map((line) => {
+      .map((line, index) => {
         if (!line) return ">";
-
-        // 引用子列表统一使用 Markdown 的短横线模板，同时保留嵌套层级缩进。
+        if (!itemLines.has(index)) return `> ${line}`;
         const normalizedLine = line.replace(/^([ \t]*)[-+*]([ \t]+)/u, "$1-$2");
         return `> ${normalizedLine}`;
       })
