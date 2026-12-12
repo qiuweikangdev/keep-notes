@@ -482,12 +482,18 @@ describe("editor tab keyboard interaction", () => {
     render(<EditorTabBar groupId="group" />);
     fireEvent.contextMenu(screen.getByRole("tab", { name: "next.md" }));
     const split = screen.getByRole("menuitem", { name: "向右拆分" });
+    const floating = screen.getByRole("menuitem", { name: "浮动窗口" });
+    const toggle = screen.getByRole("menuitem", { name: "切换到源码模式" });
+    expect(floating).toBeDisabled();
+    expect(toggle).toBeDisabled();
     expect(split).toBeDisabled();
     expect(screen.getByRole("menuitem", { name: "向下拆分" })).toBeDisabled();
     act(() =>
       store.completeTabLoad("group", "two", "/notes/next.md", "Loaded"),
     );
     expect(split).toBeEnabled();
+    expect(floating).toBeEnabled();
+    expect(toggle).toBeEnabled();
     fireEvent.click(split);
     expect(useEditorStore.getState().panelGroups[1].tabs[0].content).toBe(
       "Loaded",

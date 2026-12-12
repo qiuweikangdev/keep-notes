@@ -80,6 +80,7 @@ export function EditorToolbar({
             </EditorActionMenuItem>
             <EditorActionMenuItem
               icon={<PictureInPicture2 className="h-3.5 w-3.5" />}
+              disabled={tab?.loadStatus === "loading"}
               onSelect={() => void handleOpenFloatingWindow()}
             >
               浮动窗口
@@ -103,6 +104,7 @@ export function EditorToolbar({
                       <CodeXml className="h-3.5 w-3.5" />
                     )
                   }
+                  disabled={tab.loadStatus === "loading"}
                   onSelect={handleModeToggle}
                 >
                   {tab.mode === "source"

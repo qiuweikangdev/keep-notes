@@ -801,6 +801,7 @@ export function EditorTabBar({
               {contextTab ? (
                 <MenuButton
                   icon={<PictureInPicture2 className="h-3.5 w-3.5" />}
+                  disabled={contextTab.loadStatus === "loading"}
                   onClick={() => {
                     setContextMenu(null);
                     void handleOpenFloatingWindow();
@@ -824,6 +825,7 @@ export function EditorTabBar({
                 <>
                   <MenuDivider />
                   <MenuButton
+                    disabled={contextTab.loadStatus === "loading"}
                     icon={
                       contextTab.mode === "source" ? (
                         <FileText className="h-3.5 w-3.5" />

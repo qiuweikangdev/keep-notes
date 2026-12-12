@@ -260,13 +260,13 @@ describe("EditorToolbar diff action", () => {
     window.removeEventListener(DIFF_TOAST_EVENT, toastSpy);
   });
 
-  it("disables split actions until the active tab finishes loading", async () => {
+  it("disables actions on stale document content until the active tab finishes loading", async () => {
     useEditorStore
       .getState()
       .beginTabLoad("group-1", "tab-1", "/notes/next.md");
     renderToolbar();
     openActionMenu();
-    for (const name of ["向右拆分", "向下拆分"]) {
+    for (const name of ["向右拆分", "向下拆分", "浮动窗口", "切换到源码模式"]) {
       expect(await screen.findByRole("menuitem", { name })).toHaveAttribute(
         "aria-disabled",
         "true",

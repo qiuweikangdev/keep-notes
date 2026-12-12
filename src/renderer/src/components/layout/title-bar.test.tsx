@@ -319,7 +319,7 @@ describe("TitleBar", () => {
     expect(onOpenFloatingWindow).toHaveBeenCalledOnce();
   });
 
-  it("shows the source mode action and disables splits while a file is loading", async () => {
+  it("disables document actions while a file is loading", async () => {
     const user = userEvent.setup();
 
     render(
@@ -345,7 +345,12 @@ describe("TitleBar", () => {
     expect(
       screen.getByRole("menuitem", { name: "切换到富文本模式" }),
     ).toBeInTheDocument();
-    for (const name of ["向右拆分", "向下拆分"]) {
+    for (const name of [
+      "向右拆分",
+      "向下拆分",
+      "浮动窗口",
+      "切换到富文本模式",
+    ]) {
       expect(screen.getByRole("menuitem", { name })).toHaveAttribute(
         "aria-disabled",
         "true",

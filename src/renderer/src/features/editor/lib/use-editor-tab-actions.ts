@@ -96,6 +96,8 @@ export function useEditorTabActions({
       targetTab: EditorTab,
       reconcileSource = false,
     ): Promise<EditorTab | null> => {
+      // 读取期间标题已指向新文件，不能拿旧快照切换模式或打开浮窗。
+      if (targetTab.loadStatus === "loading") return null;
       const documentPath = getEditorDocumentPath(targetTab);
       if (
         targetTab.mode === "rich" &&
