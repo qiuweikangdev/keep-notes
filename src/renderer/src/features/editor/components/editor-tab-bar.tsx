@@ -16,6 +16,7 @@ import {
 import {
   useState,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useRef,
   type KeyboardEvent,
@@ -129,10 +130,70 @@ export function EditorTabBar({
   const [renamingTabWidth, setRenamingTabWidth] = useState<number | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const renameInputRef = useRef<HTMLInputElement>(null);
+  const tabListRef = useRef<HTMLDivElement>(null);
   const contextMenuRef = useRef<HTMLDivElement>(null);
   const isRenameComposingRef = useRef(false);
   const isRenameCancelledRef = useRef(false);
   const isRenameSubmittingRef = useRef(false);
+
+  const visibleTitles = group?.tabs
+    .map((tab) => tab.pendingFilePath ?? tab.filePath ?? tab.temporaryTitle)
+    .join("\u001f");
+  useLayoutEffect(() => {
+    const list = tabListRef.current;
+    if (!list) return;
+    const reveal = () => {
+      if (list.scrollWidth <= list.clientWidth || !list.clientWidth) return;
+      const selected = list.querySelector<HTMLElement>(
+        '[role="tab"][aria-selected="true"]',
+      );
+      if (!selected) return;
+      // 新开、切换、改名或缩窄面板后，只移动标签栏，不滚动正文或外层面板。
+      const bounds = list.getBoundingClientRect();
+      const tab = selected.getBoundingClientRect();
+      if (tab.left < bounds.left) list.scrollLeft += tab.left - bounds.left;
+      else if (tab.right > bounds.right)
+        list.scrollLeft += tab.right - bounds.right;
+    };
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [group?.activeTabId, visibleTitles, layout]);
+
+  useEffect(() => {
+    const list = tabListRef.current;
+    if (!list) return;
+    const scrollTabs = (event: WheelEvent) => {
+      // 普通鼠标滚轮控制横向溢出；触控板横向手势和缩放交给浏览器。
+      if (
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.deltaX ||
+        !event.deltaY
+      )
+        return;
+      const max = list.scrollWidth - list.clientWidth;
+      if (max <= 0) return;
+      const unit =
+        event.deltaMode === WheelEvent.DOM_DELTA_LINE
+          ? 16
+          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+            ? list.clientWidth
+            : 1;
+      const next = Math.max(
+        0,
+        Math.min(max, list.scrollLeft + event.deltaY * unit),
+      );
+      if (next === list.scrollLeft) return;
+      event.preventDefault();
+      list.scrollLeft = next;
+    };
+    list.addEventListener("wheel", scrollTabs, { passive: false });
+    return () => list.removeEventListener("wheel", scrollTabs);
+  }, [groupId]);
 
   // 关闭右键菜单
   useEffect(() => {
@@ -366,7 +427,7 @@ export function EditorTabBar({
 
   return (
     <div
-      className="editor-tab-bar flex h-[35px] flex-shrink-0 items-center relative"
+      className="editor-tab-bar flex min-w-0 h-[35px] flex-shrink-0 items-center relative"
       data-window-actions={reserveWindowActions}
       data-window-navigation={reserveWindowNavigation}
       style={{
@@ -378,9 +439,10 @@ export function EditorTabBar({
     >
       {/* 标签页列表 */}
       <div
+        ref={tabListRef}
         role="tablist"
         aria-label="编辑器标签页"
-        className="flex flex-1 overflow-x-auto scrollbar-none h-full"
+        className="flex flex-1 min-w-0 overflow-x-auto overflow-y-hidden scrollbar-none h-full"
         onContextMenu={(event) => {
           if (!group.tabs.length) handleContextMenu(event, null);
         }}
@@ -405,8 +467,11 @@ export function EditorTabBar({
                   ? "color-mix(in srgb, var(--bg-secondary) 55%, var(--bg-primary))"
                   : "transparent",
                 borderColor: "var(--border-color)",
-                minWidth: "120px",
-                maxWidth: "200px",
+                minWidth: "min(120px, 100%)",
+                maxWidth:
+                  layout === "minimal" && group.tabs.length > 1
+                    ? "min(200px, 100% - 8px)"
+                    : "min(200px, 100%)",
                 width:
                   renamingTabId === tab.id && renamingTabWidth !== null
                     ? `${renamingTabWidth}px`
@@ -433,8 +498,7 @@ export function EditorTabBar({
                     event.currentTarget.parentElement?.querySelectorAll<HTMLElement>(
                       '[role="tab"]',
                     )[nextIndex];
-                  next?.focus();
-                  next?.scrollIntoView({ block: "nearest", inline: "nearest" });
+                  next?.focus({ preventScroll: true });
                 } else if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
                   handleTabClick(tab.id);

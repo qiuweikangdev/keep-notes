@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -31,6 +32,7 @@ describe("editor tab keyboard interaction", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
   beforeEach(() => {
     vi.clearAllMocks();
@@ -81,6 +83,62 @@ describe("editor tab keyboard interaction", () => {
     fireEvent.keyDown(two, { key: "Home" });
     expect(one).toHaveFocus();
     expect(useEditorStore.getState().panelGroups[0].activeTabId).toBe("one");
+  });
+
+  it("reveals externally selected long tabs and keeps their close control visible after resizing", () => {
+    let resize!: () => void;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          resize = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const longName = "项目规划文档".repeat(12) + ".md";
+    useEditorStore
+      .getState()
+      .setTabFilePath("group", "two", "/notes/" + longName);
+    render(<EditorTabBar groupId="group" />);
+    const list = screen.getByRole("tablist");
+    const tab = screen.getByRole("tab", { name: longName });
+    let width = 240;
+    Object.defineProperties(list, {
+      clientWidth: { get: () => width },
+      scrollWidth: { value: 400 },
+    });
+    vi.spyOn(list, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(30, 20, width, 35),
+    );
+    vi.spyOn(tab, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(230 - list.scrollLeft, 20, 200, 35),
+    );
+    act(() => useEditorStore.getState().setActiveTab("group", "two"));
+    expect(list.scrollLeft).toBe(160);
+    expect(tab).toHaveAttribute("title", "/notes/" + longName);
+    width = 200;
+    resize();
+    expect(list.scrollLeft).toBe(200);
+    expect(tab).not.toHaveFocus();
+  });
+
+  it("translates vertical wheels only while the tab list can scroll", () => {
+    render(<EditorTabBar groupId="group" />);
+    const list = screen.getByRole("tablist");
+    Object.defineProperties(list, {
+      clientWidth: { value: 180 },
+      scrollWidth: { value: 260 },
+    });
+    expect(fireEvent.wheel(list, { deltaY: 50, cancelable: true })).toBe(false);
+    expect(list.scrollLeft).toBe(50);
+    fireEvent.wheel(list, { deltaY: 20, ctrlKey: true });
+    fireEvent.wheel(list, { deltaX: 10, deltaY: 20 });
+    expect(list.scrollLeft).toBe(50);
+    fireEvent.wheel(list, { deltaY: 60 });
+    expect(list.scrollLeft).toBe(80);
+    expect(fireEvent.wheel(list, { deltaY: 50, cancelable: true })).toBe(true);
   });
 
   it("keeps the original file path when saving before a rename fails", async () => {
