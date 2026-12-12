@@ -1116,12 +1116,23 @@ export function QuickEditorWindow() {
     const frame = window.requestAnimationFrame(() => {
       // 初始加载、模式切换与展开的延迟聚焦不能抢走用户刚打开的菜单或对话框。
       if (
-        isFindOpenRef.current ||
         document.querySelector(
           '[role="menu"], [role="dialog"], [role="listbox"]',
         )
       )
         return;
+      if (isFindOpenRef.current) {
+        // 从标题栏切换模式或展开浮窗时，查找框仍挂载，不会自动重新取焦。
+        // 仅接管留在标题栏或已卸载控件上的焦点，保留用户已选中的替换词和正文光标。
+        const active = document.activeElement;
+        if (
+          active === document.body ||
+          active?.closest(".quick-editor-window__titlebar")
+        ) {
+          setFindFocusRequestKey((current) => current + 1);
+        }
+        return;
+      }
       if (editorMode === "source") sourceEditorRef.current?.focus();
       else editor.focus();
     });

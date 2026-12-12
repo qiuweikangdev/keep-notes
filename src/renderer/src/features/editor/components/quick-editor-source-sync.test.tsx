@@ -51,6 +51,7 @@ async function renderSource() {
   const sync = vi.fn();
   vi.stubGlobal("electronAPI", {
     getQuickEditorCollapsed: async () => false,
+    setQuickEditorCollapsed: async (collapsed: boolean) => collapsed,
     onQuickEditorInitialContent: (
       callback: (content: QuickEditorWindowContent) => void,
     ) => {
@@ -169,6 +170,37 @@ it("keeps find focused when the mode switch's delayed focus runs", async () => {
   fireEvent.keyDown(replace, { key: "Escape" });
   expect(input).toHaveFocus();
 });
+
+it.each(["switch to rich", "collapse and expand"])(
+  "restores an open find field after title bar activation: %s",
+  async (action) => {
+    const { input } = await renderSource();
+    fireEvent.keyDown(input, { key: "f", metaKey: true });
+    const search = screen.getByPlaceholderText("查找");
+    fireEvent.change(search, { target: { value: "absent" } });
+    expect(search).toHaveFocus();
+    if (action === "switch to rich") {
+      const toggle = screen.getByRole("button", { name: "切换模式" });
+      toggle.focus();
+      fireEvent.click(toggle);
+      await screen.findByText("INITIAL");
+    } else {
+      const collapse = screen.getByRole("button", { name: "折叠编辑器" });
+      collapse.focus();
+      fireEvent.click(collapse);
+      const expand = await screen.findByRole("button", { name: "展开编辑器" });
+      expand.focus();
+      fireEvent.click(expand);
+      await screen.findByRole("button", { name: "折叠编辑器" });
+    }
+    await act(
+      () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue("absent");
+  },
+);
 
 it("finds and replaces the current source content", async () => {
   const { input, sync, source } = await renderSource();
