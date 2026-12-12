@@ -1,3 +1,18 @@
+import { sourceToTextarea } from "./source-line-endings";
+import type { TextMatch } from "./find-in-file";
+
+export function revealSourceMatch(
+  textarea: HTMLTextAreaElement | null,
+  source: string,
+  match?: TextMatch,
+) {
+  if (!textarea || !match || document.activeElement === textarea) return;
+  const start = sourceToTextarea(source.slice(0, match.start)).length;
+  const end =
+    start + sourceToTextarea(source.slice(match.start, match.end)).length;
+  return revealSourceSelection(textarea, start, end);
+}
+
 // 未聚焦的 textarea 没有可靠的选区绘制或自动滚动。按相同排版测量命中，查找框保留焦点。
 export function revealSourceSelection(
   textarea: HTMLTextAreaElement,

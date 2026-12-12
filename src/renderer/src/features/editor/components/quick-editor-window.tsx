@@ -77,6 +77,7 @@ import {
 } from "../lib/rich-find";
 import { FindWidget } from "./find-widget";
 import { MarkdownSourceEditor } from "./markdown-source-editor";
+import { revealSourceMatch } from "../lib/source-find-highlight";
 import {
   createRichEditorBlockDragAutoScroller,
   createRichEditorSelectionDragGuardPlugin,
@@ -693,22 +694,11 @@ export function QuickEditorWindow() {
 
     if (editorMode === "source") {
       clearEditorFindHighlights();
-      const input = sourceEditorRef.current;
-      const match = rawMatches[activeFindIndex];
-      if (input && match) {
-        // 源码搜索使用真实字符范围，不依赖未挂载的富文本 DOM，也不抢走查找输入框焦点。
-        input.setSelectionRange(match.start, match.end);
-        const line =
-          sourceMarkdownRef.current.slice(0, match.start).split("\n").length -
-          1;
-        const lineHeight =
-          Number.parseFloat(window.getComputedStyle(input).lineHeight) || 24;
-        input.scrollTop = Math.max(
-          0,
-          line * lineHeight - input.clientHeight / 3,
-        );
-      }
-      return;
+      return revealSourceMatch(
+        sourceEditorRef.current,
+        sourceMarkdownRef.current,
+        rawMatches[activeFindIndex],
+      );
     }
 
     let clearFallbackHighlights: () => void = () => undefined;
@@ -1621,7 +1611,7 @@ export function QuickEditorWindow() {
             </BlockNoteView>
           </div>
         ) : (
-          <div className="quick-editor-window__scroll">
+          <div className="quick-editor-window__scroll relative">
             <MarkdownSourceEditor
               ref={sourceEditorRef}
               fontFamily={appearance.codeFont}

@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -52,7 +51,7 @@ import {
 } from "../lib/rich-find";
 import { useSplitSourceEdit } from "../lib/use-split-source-edit";
 import { sourceToTextarea } from "../lib/source-line-endings";
-import { revealSourceSelection } from "../lib/source-find-highlight";
+import { revealSourceMatch } from "../lib/source-find-highlight";
 import { EditorStateView } from "./editor-state-view";
 import { FindWidget } from "./find-widget";
 import { MarkdownSourceEditor } from "./markdown-source-editor";
@@ -314,21 +313,16 @@ export function EditorWorkspace({
     [],
   );
 
-  const revealSourceMatch = useEffectEvent(() => {
-    const textarea = sourceEditorRef.current;
-    const match = rawMatches[activeFindIndex];
-    if (!textarea || !match || document.activeElement === textarea) return;
-    const start = sourceToTextarea(tabContent.slice(0, match.start)).length;
-    const end =
-      start + sourceToTextarea(tabContent.slice(match.start, match.end)).length;
-    return revealSourceSelection(textarea, start, end);
-  });
-
   useEffect(() => {
     if (!isFindOpen || !findQuery || tabMode !== "source") return;
     // 正文输入仅重新统计命中数。查找或翻页时才定位，避免下一帧劫持用户选区。
-    return revealSourceMatch();
+    return revealSourceMatch(
+      sourceEditorRef.current,
+      tabContent,
+      rawMatches[activeFindIndex],
+    );
   }, [
+    rawMatches,
     activeFindIndex,
     findQuery,
     findOptions,

@@ -138,6 +138,22 @@ it("keeps hidden link targets unchanged on rich replacement and undo in a floati
   }
 });
 
+it("keeps the floating source caret at the edited line with find open", async () => {
+  const { input } = await renderSource();
+  const source = input as HTMLTextAreaElement;
+  fireEvent.change(input, { target: { value: "A\nneedle" } });
+  fireEvent.keyDown(input, { key: "f", metaKey: true });
+  fireEvent.change(screen.getByPlaceholderText("查找"), {
+    target: { value: "needle" },
+  });
+  expect(source.selectionEnd).toBe(8);
+  source.focus();
+  fireEvent.change(source, {
+    target: { value: "Ax\nneedle", selectionStart: 2, selectionEnd: 2 },
+  });
+  expect([source.selectionStart, source.selectionEnd]).toEqual([2, 2]);
+});
+
 it("finds and replaces the current source content", async () => {
   const { input, sync, source } = await renderSource();
   fireEvent.change(input, { target: { value: "Alpha Beta Alpha" } });
