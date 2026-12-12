@@ -83,12 +83,6 @@ export function selectEditorWorkspaceSignature(groupId: string, tabId: string) {
       ?.tabs.find((item) => item.id === tabId);
     if (!tab) return "";
 
-    // 富文本大文档的正文不参与签名，避免后台保存把整棵编辑器重新渲染。
-    const contentSignature =
-      tab.mode === "source"
-        ? `\u001f${tab.content.length}\u001f${tab.content}`
-        : "";
-
     return [
       tab.id,
       tab.pendingFilePath ?? "",
@@ -98,8 +92,6 @@ export function selectEditorWorkspaceSignature(groupId: string, tabId: string) {
       tab.reloadKey,
       tab.errorMessage ?? "",
       tab.parseErrorMessage ?? "",
-      tab.scrollTop,
-      contentSignature,
     ].join("\u001e");
   };
 }

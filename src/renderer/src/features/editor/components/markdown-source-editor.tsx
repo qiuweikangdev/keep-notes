@@ -1,7 +1,6 @@
 import {
   forwardRef,
   useCallback,
-  useLayoutEffect,
   useRef,
   type CSSProperties,
   type ForwardedRef,
@@ -164,7 +163,7 @@ export const MarkdownSourceEditor = forwardRef<
   },
   ref,
 ) {
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const initialScroll = useRef({ resetKey, scrollTop });
   const change = useCallback(
     (next: string) => onChange(restoreSourceLineEndings(value, next)),
     [onChange, value],
@@ -219,22 +218,16 @@ export const MarkdownSourceEditor = forwardRef<
 
   const setTextareaRef = useCallback(
     (element: HTMLTextAreaElement | null) => {
-      textareaRef.current = element;
       assignForwardedRef(ref, element);
-      if (element && element.scrollTop !== scrollTop) {
-        element.scrollTop = scrollTop;
+      if (!element) return;
+      // 同一标签改开其他文件时丢弃旧位置。切回已读标签则在挂载时恢复一次。
+      if (initialScroll.current.resetKey !== resetKey) {
+        initialScroll.current = { resetKey, scrollTop: 0 };
       }
+      element.scrollTop = initialScroll.current.scrollTop;
     },
-    [ref, scrollTop],
+    [ref, resetKey],
   );
-
-  useLayoutEffect(() => {
-    const element = textareaRef.current;
-    if (!element) return;
-
-    // 文件切换时源码编辑器必须同步回到顶部，避免先显示旧滚动位置再慢慢回弹。
-    element.scrollTop = 0;
-  }, [resetKey]);
 
   const editorStyle: CSSProperties = {
     fontFamily,

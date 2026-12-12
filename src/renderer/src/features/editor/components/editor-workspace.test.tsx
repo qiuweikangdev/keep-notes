@@ -144,6 +144,26 @@ describe("EditorWorkspace split rich editor mount", () => {
     expect(useEditorStore.getState().activeGroupId).toBe("group-2");
   });
 
+  it("restores each source tab's scroll position without replaying scroll events", () => {
+    const state = useEditorStore.getState();
+    state.setTabMode("group-1", "tab-1", "source");
+    const otherId = state.addTab("group-1", "next.md");
+    state.setTabMode("group-1", otherId, "source");
+    state.setActiveTab("group-1", "tab-1");
+    const view = render(<EditorWorkspace groupId="group-1" tabId="tab-1" />);
+    const source = () =>
+      screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: "Markdown 源码",
+      });
+    fireEvent.scroll(source(), { target: { scrollTop: 321 } });
+    act(() => state.setActiveTab("group-1", otherId));
+    view.rerender(<EditorWorkspace groupId="group-1" tabId={otherId} />);
+    expect(source().scrollTop).toBe(0);
+    act(() => state.setActiveTab("group-1", "tab-1"));
+    view.rerender(<EditorWorkspace groupId="group-1" tabId="tab-1" />);
+    expect(source().scrollTop).toBe(321);
+  });
+
   it("opens source mode without rewriting trailing blank lines", () => {
     const source = `# Original${"\n".repeat(6)}`;
     useEditorStore.setState((state) => ({

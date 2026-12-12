@@ -79,9 +79,9 @@ export function EditorWorkspace({
     ?.tabs.find((item) => item.id === tabId);
   const tabFilePath = tab?.filePath ?? null;
   const tabMode = tab?.mode ?? "rich";
-  // 仅查找打开时订阅保存快照；编辑器本体仍不随正文快照重渲染。
+  // 源码直接订阅原字符串，滚动时无需重新拼接整份文档计算签名。
   const findContent = useEditorStore((state) =>
-    isFindOpen
+    tabMode === "source" || isFindOpen
       ? state.panelGroups
           .find((group) => group.id === groupId)
           ?.tabs.find((item) => item.id === tabId)?.content
@@ -544,6 +544,7 @@ export function EditorWorkspace({
             ) : null}
             <div className="min-h-0 flex-1">
               <MarkdownSourceEditor
+                key={tabId}
                 ref={sourceEditorRef}
                 fontFamily={appearance.codeFont}
                 fontSize={appearance.fontSize}
