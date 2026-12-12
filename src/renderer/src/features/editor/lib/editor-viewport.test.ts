@@ -161,6 +161,31 @@ describe("editor viewport", () => {
     });
   });
 
+  it.each([0, 240])(
+    "preserves a gap above the first visible block at scrollTop %i",
+    (scrollTop) => {
+      const container = {
+        scrollTop,
+        getBoundingClientRect: () => ({ top: 100 }),
+      };
+      const block = {
+        getBoundingClientRect: () => ({ top: 132, bottom: 180 }),
+      };
+      const anchor = readEditorViewportAnchor(
+        container,
+        [block],
+        () => "first",
+      );
+      expect(anchor.topBlockOffset).toBe(-32);
+      const preview = {
+        getBoundingClientRect: () => ({ top: 132, bottom: 220 }),
+      };
+      const offset = resolveEditorViewportTargetOffset(preview, anchor);
+      scrollEditorBlockIntoView(container, preview, offset);
+      expect(container.scrollTop).toBe(scrollTop);
+    },
+  );
+
   it("restores the same relative position when live and preview block heights differ", () => {
     const previewBlock = {
       getBoundingClientRect: () => ({ top: -380, bottom: 420, height: 800 }),

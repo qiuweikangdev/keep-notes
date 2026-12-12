@@ -158,6 +158,8 @@ export function resolveEditorViewportTargetOffset(
   target: EditorScrollTarget,
   anchor: EditorViewportAnchor,
 ): number {
+  // 负偏移表示块顶仍在视口内，保留上方间距，避免切换窗格时把块强行贴顶。
+  if (anchor.topBlockOffset < 0) return anchor.topBlockOffset;
   const height = readEditorBlockHeight(target.getBoundingClientRect());
   if (height === null || anchor.topBlockRatio === null) {
     return anchor.topBlockOffset;
