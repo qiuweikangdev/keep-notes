@@ -339,6 +339,7 @@ export function EditorWorkspace({
     findOptions,
     isFindOpen,
     navigationRequest,
+    findFocusRequestKey,
     tabContent,
     tabMode,
     tabId,

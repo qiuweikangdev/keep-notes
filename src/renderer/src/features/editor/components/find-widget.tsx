@@ -167,10 +167,15 @@ export function FindWidget({
 
   useEffect(() => {
     if (!isOpen) return;
-    requestAnimationFrame(() => {
+    const focusInput = () => {
       inputRef.current?.focus();
       inputRef.current?.select();
-    });
+    };
+    // 已可见的搜索框同步取焦，避免延迟一帧把正在编辑正文的焦点抢走。
+    focusInput();
+    if (inputRef.current === document.activeElement) return;
+    const frame = requestAnimationFrame(focusInput);
+    return () => cancelAnimationFrame(frame);
   }, [focusRequestKey, isOpen]);
 
   useLayoutEffect(() => {

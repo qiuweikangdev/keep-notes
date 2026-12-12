@@ -522,6 +522,22 @@ describe("EditorWorkspace split rich editor mount", () => {
     expect(container).not.toContainElement(widget);
   });
 
+  it("restores the source highlight when reopening the same query", async () => {
+    useEditorStore.getState().setTabMode("group-1", "tab-1", "source");
+    render(<EditorWorkspace groupId="group-1" tabId="tab-1" />);
+    const open = () => act(() => editorFindController.open("group-1", "tab-1"));
+    open();
+    const search = screen.getByPlaceholderText("查找");
+    fireEvent.change(search, { target: { value: "Large" } });
+    const hit = () => document.querySelector("[data-source-find-highlight]");
+    expect(hit()).toHaveTextContent("Large");
+    screen.getByRole("textbox", { name: "Markdown 源码" }).focus();
+    expect(hit()).toBeNull();
+    open();
+    await waitFor(() => expect(search).toHaveFocus());
+    expect(hit()).toHaveTextContent("Large");
+  });
+
   it("refocuses the find input when search is requested again", async () => {
     render(<EditorWorkspace groupId="group-1" tabId="tab-1" />);
 
