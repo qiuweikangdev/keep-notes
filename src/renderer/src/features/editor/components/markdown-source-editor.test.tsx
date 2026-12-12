@@ -27,6 +27,53 @@ function ControlledSource({ initial }: { initial: string }) {
 }
 
 describe("MarkdownSourceEditor", () => {
+  it("sends a localized native edit for undoable source shortcuts", () => {
+    render(<ControlledSource initial={"首行\r\n正文\r\n尾行"} />);
+    const textarea = screen.getByRole<HTMLTextAreaElement>("textbox");
+    textarea.focus();
+    const edits: Array<[string, number, number, string]> = [];
+    const original = Object.getOwnPropertyDescriptor(document, "execCommand");
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: (command: string, _ui: boolean, text: string) => {
+        edits.push([
+          command,
+          textarea.selectionStart,
+          textarea.selectionEnd,
+          text,
+        ]);
+        textarea.setRangeText(
+          text,
+          textarea.selectionStart,
+          textarea.selectionEnd,
+          "end",
+        );
+        fireEvent.input(textarea);
+        return true;
+      },
+    });
+    try {
+      textarea.setSelectionRange(3, 3);
+      fireEvent.keyDown(textarea, { key: "Tab" });
+      expect(textarea.value).toBe("首行\n  正文\n尾行");
+      expect(textarea.selectionStart).toBe(5);
+      fireEvent.keyDown(textarea, { key: "Tab", shiftKey: true });
+      fireEvent.keyDown(textarea, { key: "2", ctrlKey: true });
+      expect(textarea.value).toBe("首行\n## 正文\n尾行");
+      expect(textarea.selectionStart).toBe(6);
+      expect(edits).toEqual([
+        ["insertText", 3, 3, "  "],
+        ["delete", 3, 5, ""],
+        ["insertText", 3, 3, "## "],
+      ]);
+      expect(fireEvent.keyDown(textarea, { key: "z", metaKey: true })).toBe(
+        true,
+      );
+    } finally {
+      if (original) Object.defineProperty(document, "execCommand", original);
+      else Reflect.deleteProperty(document, "execCommand");
+    }
+  });
   it("keeps rapid Tab and heading edits at the intended caret before the next frame", () => {
     render(<ControlledSource initial={"ab\r\nlast"} />);
     const textarea = screen.getByRole<HTMLTextAreaElement>("textbox");

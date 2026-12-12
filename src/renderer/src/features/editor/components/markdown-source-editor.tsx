@@ -159,6 +159,35 @@ export function indentMarkdownSelection(
   };
 }
 
+function applyNativeShortcutEdit(textarea: HTMLTextAreaElement, next: string) {
+  const doc = textarea.ownerDocument;
+  if (doc.activeElement !== textarea || typeof doc.execCommand !== "function")
+    return false;
+  const current = textarea.value;
+  const { selectionStart, selectionEnd, selectionDirection } = textarea;
+  // 只替换快捷键影响的行内差异。Chromium 的原生编辑命令会记录撤销历史并触发 input。
+  let from =
+    selectionStart === 0
+      ? 0
+      : current.lastIndexOf("\n", selectionStart - 1) + 1;
+  const lineBreak = current.indexOf("\n", selectionEnd);
+  let to = lineBreak < 0 ? current.length : lineBreak;
+  let nextEnd = to + next.length - current.length;
+  while (to > from && nextEnd > from && current[to - 1] === next[nextEnd - 1]) {
+    to--;
+    nextEnd--;
+  }
+  while (from < to && from < nextEnd && current[from] === next[from]) from++;
+  const replacement = next.slice(from, nextEnd);
+  textarea.setSelectionRange(from, to);
+  if (
+    doc.execCommand(replacement ? "insertText" : "delete", false, replacement)
+  )
+    return true;
+  textarea.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+  return false;
+}
+
 export const MarkdownSourceEditor = forwardRef<
   HTMLTextAreaElement,
   MarkdownSourceEditorProps
@@ -220,7 +249,8 @@ export const MarkdownSourceEditor = forwardRef<
           end: to,
           direction,
         };
-        onChange(next);
+        if (!applyNativeShortcutEdit(textarea, sourceToTextarea(next)))
+          onChange(next);
       };
 
       const headingLevel = getHeadingShortcutLevel(event);
