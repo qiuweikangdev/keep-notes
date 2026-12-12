@@ -148,38 +148,29 @@ function collectHtmlTagFoldRanges(lines: string[]): CodeBlockFoldRange[] {
 function collectIndentFoldRanges(lines: string[]): CodeBlockFoldRange[] {
   const ranges: CodeBlockFoldRange[] = [];
 
-  // 兼容 Python/YAML 等缩进型语言：下一段缩进更深时认为当前行开启了作用域。
-  for (let lineIndex = 0; lineIndex < lines.length - 1; lineIndex += 1) {
+  // 逆序维护下一个同级或更浅的非空行，避免深嵌套时对每一层重扫其余全文。
+  const boundaries: Array<{ index: number; indent: number }> = [];
+  for (let lineIndex = lines.length - 1; lineIndex >= 0; lineIndex -= 1) {
     if (!lines[lineIndex].trim()) continue;
 
-    const currentIndent = getIndentSize(lines[lineIndex]);
-    let nextLineIndex = lineIndex + 1;
-    while (nextLineIndex < lines.length && !lines[nextLineIndex].trim()) {
-      nextLineIndex += 1;
-    }
-    if (nextLineIndex >= lines.length) break;
-
-    const nextIndent = getIndentSize(lines[nextLineIndex]);
-    if (nextIndent <= currentIndent) continue;
-
-    let endLineIndex = nextLineIndex;
-    for (
-      let candidateIndex = nextLineIndex + 1;
-      candidateIndex < lines.length;
-      candidateIndex += 1
+    const indent = getIndentSize(lines[lineIndex]);
+    const depth = boundaries.length;
+    while (
+      boundaries.length &&
+      boundaries[boundaries.length - 1].indent > indent
     ) {
-      if (!lines[candidateIndex].trim()) {
-        endLineIndex = candidateIndex;
-        continue;
-      }
-      if (getIndentSize(lines[candidateIndex]) <= currentIndent) break;
-      endLineIndex = candidateIndex;
+      boundaries.pop();
     }
-
-    ranges.push({
-      startLine: lineIndex + 1,
-      endLine: endLineIndex + 1,
-    });
+    if (boundaries.length < depth) {
+      // 下一段缩进更深，当前行需要折叠到同级行之前，包含中间的空行。
+      ranges.push({
+        startLine: lineIndex + 1,
+        endLine: boundaries.at(-1)?.index ?? lines.length,
+      });
+    }
+    const sibling = boundaries.at(-1);
+    if (sibling?.indent === indent) sibling.index = lineIndex;
+    else boundaries.push({ index: lineIndex, indent });
   }
 
   return ranges;
@@ -283,7 +274,7 @@ export function getCodeBlockFoldRanges(codeText: string): CodeBlockFoldRange[] {
     }
   }
 
-  return [...widestRangeByStartLine.values()].sort(
+  return [...widestRangeByStartLine.values()].toSorted(
     (left, right) =>
       left.startLine - right.startLine || right.endLine - left.endLine,
   );

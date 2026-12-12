@@ -6,6 +6,30 @@ import {
 } from "./editor-code-folding";
 
 describe("editor code folding", () => {
+  it("keeps blank lines before siblings and nested tabs in their original scopes", () => {
+    expect(
+      getCodeBlockFoldRanges(
+        "root:\n\n\tchild:\n\t  v: yes\n\n  sibling: ok\nnext:\n  done\n",
+      ),
+    ).toEqual([
+      { startLine: 1, endLine: 6 },
+      { startLine: 3, endLine: 5 },
+      { startLine: 7, endLine: 9 },
+    ]);
+  });
+
+  it("folds every level of a deeply indented document", () => {
+    const lines = Array.from(
+      { length: 400 },
+      (_, i) => "  ".repeat(i) + "key:",
+    );
+    expect(getCodeBlockFoldRanges(lines.join("\n"))).toEqual(
+      lines
+        .slice(1)
+        .map((_, i) => ({ startLine: i + 1, endLine: lines.length })),
+    );
+  });
+
   it("detects fold ranges for brace-based code scopes", () => {
     expect(
       getCodeBlockFoldRanges(
