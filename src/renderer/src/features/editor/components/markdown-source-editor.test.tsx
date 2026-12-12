@@ -119,6 +119,24 @@ describe("MarkdownSourceEditor", () => {
       else Reflect.deleteProperty(document, "execCommand");
     }
   });
+  it("keeps a blank line when outdent brings a standalone CR next to an LF", async () => {
+    const user = userEvent.setup();
+    const initial = "a\r \nb\r\nlast";
+    render(<ControlledSource initial={initial} />);
+    const textarea = screen.getByRole<HTMLTextAreaElement>("textbox");
+    textarea.focus();
+    textarea.setSelectionRange(3, 5);
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(textarea.value).toBe("a\n\nb\nlast");
+    expect(
+      textarea.value.slice(textarea.selectionStart, textarea.selectionEnd),
+    ).toBe("\nb");
+    // 首个换行补成 CRLF，第二个 LF 以及后续各行仍按原格式写盘。
+    expect(indentMarkdownSelection(initial, 3, 5, true).value).toBe(
+      "a\r\n\nb\r\nlast",
+    );
+  });
+
   it("keeps rapid Tab and heading edits at the intended caret before the next frame", () => {
     render(<ControlledSource initial={"ab\r\nlast"} />);
     const textarea = screen.getByRole<HTMLTextAreaElement>("textbox");

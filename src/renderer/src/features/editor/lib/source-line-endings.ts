@@ -24,7 +24,19 @@ export function restoreSourceLineEndings(
     j--;
   }
   let line = 0;
-  return next.replace(/\n/g, (_, offset: number) =>
-    offset >= j ? breaks[tail++] : line < tail ? breaks[line++] : first,
-  );
+  const endingAt = (offset: number) =>
+    offset >= j ? breaks[tail] : line < tail ? breaks[line] : first;
+  return next.replace(/\n/g, (_, offset: number) => {
+    const ending = endingAt(offset);
+    if (offset >= j) tail++;
+    else if (line < tail) line++;
+    // 删除空行缩进后，原本分开的 CR 和 LF 会被读成一次换行。只将此处的 CR 补成 CRLF。
+    if (
+      ending === "\r" &&
+      next[offset + 1] === "\n" &&
+      endingAt(offset + 1) === "\n"
+    )
+      return "\r\n";
+    return ending;
+  });
 }
