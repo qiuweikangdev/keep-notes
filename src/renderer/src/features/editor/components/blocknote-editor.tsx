@@ -1778,6 +1778,7 @@ export interface RichEditorBinding {
 
 export interface RichBlockNoteRuntime extends RichDocumentRuntime {
   editor: CoreBlockNoteEditor;
+  markUserIntent: () => void;
   previewCache: RichPreviewCache;
   focusAt: (anchor: RichPreviewAnchor | null) => void;
   readViewState: () => Pick<
@@ -3621,6 +3622,7 @@ function MountedBlockNoteEditor({
       let destroyed = false;
       const runtime: RichBlockNoteRuntime = {
         path: runtimePath,
+        markUserIntent: () => changeGateRef.current.markUserIntent(),
         surface,
         editor,
         previewCache,

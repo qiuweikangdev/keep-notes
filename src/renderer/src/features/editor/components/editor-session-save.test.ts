@@ -15,6 +15,7 @@ import { useElectron } from "@/hooks/use-electron";
 import { mergeSplitSourceEdit } from "../lib/use-split-source-edit";
 import { EditorBridge } from "@/features/editor/components/editor-bridge";
 import { EditorWorkspace } from "@/features/editor/components/editor-workspace";
+import { editorFindController } from "../lib/editor-find-controller";
 import { RichDocumentSessionHost } from "@/features/editor/components/rich-document-session-host";
 import type { RichBlockNoteRuntime } from "@/features/editor/components/blocknote-editor";
 import {
@@ -97,7 +98,8 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
-async function mountEditor(split = false) {
+async function mountEditor(split = false, content = initial) {
+  disk = content;
   useEditorStore.setState({
     activeGroupId: "g",
     panelGroups: [
@@ -110,8 +112,8 @@ async function mountEditor(split = false) {
             ...base,
             id: "t",
             filePath: path,
-            content: initial,
-            wordCount: initial.length,
+            content,
+            wordCount: content.length,
             mode: "rich",
           },
         ],
@@ -151,6 +153,45 @@ async function mountEditor(split = false) {
   };
   return { enter, live };
 }
+
+it("富文本按可见文字替换，保留同名链接目标，支持撤销与跨格式查找", async () => {
+  const { live } = await mountEditor(
+    false,
+    "[说明](./demo.md)\n\n可见 demo\n\n**abc**def",
+  );
+  act(() => editorFindController.open("g", "t"));
+  const search = screen.getByPlaceholderText("查找");
+  fireEvent.change(search, { target: { value: "abcdef" } });
+  await tick(50);
+  expect(screen.getByText("1/1")).toBeInTheDocument();
+  fireEvent.change(search, { target: { value: "demo" } });
+  fireEvent.click(screen.getByRole("button", { name: "展开替换" }));
+  fireEvent.change(screen.getByPlaceholderText("替换"), {
+    target: { value: "book" },
+  });
+  await tick(50);
+  expect(screen.getByText("1/1")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "替换当前匹配" }));
+  await tick(50);
+  await tick(3500);
+  expect(live()).toContain("可见 book");
+  expect(disk).toContain("](./demo.md)");
+  expect(disk).toContain("可见 book");
+  fireEvent.keyDown(search, { key: "z", ctrlKey: true });
+  await tick(50);
+  await tick(3500);
+  expect(live()).toContain("可见 demo");
+  expect(disk).toContain("可见 demo");
+  fireEvent.change(screen.getByPlaceholderText("替换"), {
+    target: { value: "all" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "替换全部匹配" }));
+  await tick(50);
+  await tick(3500);
+  expect(disk).toContain("](./demo.md)");
+  expect(disk).toContain("可见 all");
+  expect(disk).toContain("**abc**def");
+});
 
 it("大文档第二次输入尚未保存时保留关窗保护", async () => {
   const { enter, live } = await mountEditor();

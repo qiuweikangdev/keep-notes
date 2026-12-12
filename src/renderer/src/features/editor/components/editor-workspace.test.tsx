@@ -97,6 +97,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.mocked(richDocumentSessionManager.getRuntime).mockReturnValue(null);
 });
 
 describe("EditorWorkspace split rich editor mount", () => {
@@ -662,6 +663,8 @@ describe("EditorWorkspace split rich editor mount", () => {
   });
 
   it("serializes live rich content before applying find replacement", async () => {
+    // 源码分栏替换需要先冲刷同文档的富文本；纯富文本替换在真实会话中单独验证。
+    mockPendingSplitEdit();
     useEditorStore.setState((state) => ({
       panelGroups: state.panelGroups.map((group) =>
         group.id === "group-1"
@@ -721,8 +724,8 @@ describe("EditorWorkspace split rich editor mount", () => {
           activeTabId: "tab-a",
           direction: "horizontal",
           tabs: [
-            createTab("tab-a", "a.md", "token A"),
-            createTab("tab-b", "b.md", "token B"),
+            { ...createTab("tab-a", "a.md", "token A"), mode: "source" },
+            { ...createTab("tab-b", "b.md", "token B"), mode: "source" },
           ],
         },
       ],
@@ -758,6 +761,7 @@ describe("EditorWorkspace split rich editor mount", () => {
   });
 
   it("flushes live edits before replacement undo and preserves newer input", async () => {
+    mockPendingSplitEdit();
     useEditorStore
       .getState()
       .setTabContent("group-1", "tab-1", "token original");
@@ -834,6 +838,13 @@ describe("EditorWorkspace split rich editor mount", () => {
     ).not.toHaveBeenCalled();
   });
 });
+
+function mockPendingSplitEdit() {
+  useEditorStore.getState().setTabMode("group-1", "tab-1", "source");
+  vi.mocked(richDocumentSessionManager.getRuntime).mockReturnValue({
+    hasPendingDocumentChange: () => true,
+  } as NonNullable<ReturnType<typeof richDocumentSessionManager.getRuntime>>);
+}
 
 function createLargeContent() {
   return `# Large\n${"content line\n".repeat(900)}`;

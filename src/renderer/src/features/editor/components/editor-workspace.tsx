@@ -40,6 +40,13 @@ import {
 } from "../lib/editor-find-highlights";
 import { editorFindController } from "../lib/editor-find-controller";
 import { EditorReplacementHistory } from "../lib/editor-replacement-history";
+import type { RichBlockNoteRuntime } from "./blocknote-editor";
+import {
+  findRichMatches,
+  replaceRichMatches,
+  richMatchRange,
+  undoRichReplacement,
+} from "../lib/rich-find";
 import { useSplitSourceEdit } from "../lib/use-split-source-edit";
 import { sourceToTextarea } from "../lib/source-line-endings";
 import { revealSourceSelection } from "../lib/source-find-highlight";
@@ -85,7 +92,7 @@ export function EditorWorkspace({
   const tabMode = tab?.mode ?? "rich";
   // 源码直接订阅原字符串，滚动时无需重新拼接整份文档计算签名。
   const findContent = useEditorStore((state) =>
-    tabMode === "source" || isFindOpen
+    tabMode === "source"
       ? state.panelGroups
           .find((group) => group.id === groupId)
           ?.tabs.find((item) => item.id === tabId)?.content
@@ -108,9 +115,6 @@ export function EditorWorkspace({
   );
   const setTabContent = useEditorStore((state) => state.setTabContent);
   const setTabScrollTop = useEditorStore((state) => state.setTabScrollTop);
-  const incrementTabReloadKey = useEditorStore(
-    (state) => state.incrementTabReloadKey,
-  );
   const syncFileContent = useEditorStore((state) => state.syncFileContent);
   const appearance = useEditorStore((state) => state.appearance);
   const { openFile } = useElectron();
@@ -141,13 +145,28 @@ export function EditorWorkspace({
 
   const rawMatches = useMemo(
     () =>
-      findQuery ? findTextMatches(tabContent, findQuery, findOptions) : [],
-    [findOptions, findQuery, tabContent],
+      isFindOpen && tabMode === "source" && findQuery
+        ? findTextMatches(tabContent, findQuery, findOptions)
+        : [],
+    [findOptions, findQuery, tabContent, isFindOpen, tabMode],
   );
 
+  const richRuntime =
+    isFindOpen && tabMode === "rich" && tabDocumentPath
+      ? (richDocumentSessionManager.getRuntime(
+          tabDocumentPath,
+        ) as RichBlockNoteRuntime | null)
+      : null;
+  const richDoc = richRuntime?.editor?.prosemirrorState.doc;
+  const richMatches = useMemo(
+    () => (richDoc ? findRichMatches(richDoc, findQuery, findOptions) : []),
+    [richDoc, findQuery, findOptions],
+  );
   const matchCount =
     tabMode === "rich"
-      ? (richMatchCount ?? rawMatches.length)
+      ? richDoc
+        ? richMatches.length
+        : (richMatchCount ?? 0)
       : rawMatches.length;
 
   useEffect(() => {
@@ -229,13 +248,14 @@ export function EditorWorkspace({
     let clearFallbackHighlights: () => void = () => undefined;
     const frame = requestAnimationFrame(() => {
       // 完整富文本表面常驻 body，并通过 transform 移动到当前 pane；搜索必须读取真实表面而非 pane 内的预览副本。
-      const surface = tabDocumentPath
-        ? richDocumentSessionManager.getRuntime(tabDocumentPath)?.surface
-        : null;
-      const root = surface ?? editorRootRef.current;
+      const root = richRuntime?.surface;
       if (!root) return;
-      const ranges = collectEditorFindRanges(root, findQuery, findOptions);
-      setRichMatchCount(surface ? ranges.length : null);
+      const view = richRuntime.editor?.prosemirrorView;
+      if (view && view.state.doc !== richDoc) return;
+      const ranges = view
+        ? richMatches.map((match) => richMatchRange(view, match))
+        : collectEditorFindRanges(root, findQuery, findOptions);
+      if (!view) setRichMatchCount(ranges.length);
       // Electron 在可移动的富文本表面中可能暴露 Highlight API 却不实际绘制，
       // 覆盖层是唯一渲染来源，确保每个匹配项都能稳定显示。
       clearEditorFindHighlights();
@@ -252,6 +272,7 @@ export function EditorWorkspace({
         findOptions.useRegex,
         findOptions.wholeWord,
         activeFindIndex,
+        navigationRequest,
       ]);
       if (findScrollTargetRef.current !== scrollTarget) {
         findScrollTargetRef.current = scrollTarget;
@@ -269,7 +290,10 @@ export function EditorWorkspace({
     findQuery,
     isFindOpen,
     liveDocumentRevision,
-    tabContent,
+    richDoc,
+    richMatches,
+    richRuntime,
+    navigationRequest,
     tabDocumentPath,
     tabMode,
   ]);
@@ -391,18 +415,8 @@ export function EditorWorkspace({
       if (currentTab.filePath) {
         editorSaveCoordinator.schedule(currentTab.filePath, content);
       }
-      if (currentTab.mode === "rich") {
-        incrementTabReloadKey(groupId, tabId);
-      }
     },
-    [
-      getCurrentTab,
-      groupId,
-      incrementTabReloadKey,
-      setTabContent,
-      syncFileContent,
-      tabId,
-    ],
+    [getCurrentTab, groupId, setTabContent, syncFileContent, tabId],
   );
 
   const getCurrentReplacementTab = useCallback(async () => {
@@ -420,34 +434,36 @@ export function EditorWorkspace({
       );
       currentTab = getCurrentTab();
     }
-    return currentTab ?? null;
-  }, [getCurrentTab]);
+    if (
+      !currentTab ||
+      getEditorDocumentPath(currentTab) !== tabDocumentPath ||
+      currentTab.mode !== tabMode
+    )
+      return null;
+    return currentTab;
+  }, [getCurrentTab, tabDocumentPath, tabMode]);
 
-  const replaceCurrentMatch = useCallback(async () => {
+  const replaceMatches = async (all: boolean) => {
     const currentTab = await getCurrentReplacementTab();
     if (!currentTab) return;
-    const currentMatches = findTextMatches(
-      currentTab.content,
-      findQuery,
-      findOptions,
-    );
-    const match = currentMatches[activeFindIndex];
-    if (!match) return;
-    applyFindReplacement(
-      replaceTextMatch(currentTab.content, match, replacement),
-    );
-  }, [
-    activeFindIndex,
-    applyFindReplacement,
-    findOptions,
-    findQuery,
-    getCurrentReplacementTab,
-    replacement,
-  ]);
-
-  const replaceAllMatches = useCallback(async () => {
-    const currentTab = await getCurrentReplacementTab();
-    if (!currentTab) return;
+    if (currentTab.mode === "rich") {
+      // 只操作当前显示的文档版本，绝不拿可见文本序号去替换 Markdown 里的 URL 或标记。
+      if (
+        !richRuntime?.editor ||
+        richRuntime !==
+          richDocumentSessionManager.getRuntime(
+            getEditorDocumentPath(currentTab),
+          ) ||
+        richRuntime.editor.prosemirrorState.doc !== richDoc ||
+        richRuntime.isReloading()
+      )
+        return;
+      const selected = all
+        ? richMatches
+        : richMatches.slice(activeFindIndex, activeFindIndex + 1);
+      replaceRichMatches(richRuntime, selected, replacement);
+      return;
+    }
     const currentMatches = findTextMatches(
       currentTab.content,
       findQuery,
@@ -455,19 +471,30 @@ export function EditorWorkspace({
     );
     if (currentMatches.length === 0) return;
     applyFindReplacement(
-      replaceAllTextMatches(currentTab.content, currentMatches, replacement),
+      all
+        ? replaceAllTextMatches(currentTab.content, currentMatches, replacement)
+        : replaceTextMatch(
+            currentTab.content,
+            currentMatches[activeFindIndex],
+            replacement,
+          ),
     );
-  }, [
-    applyFindReplacement,
-    findOptions,
-    findQuery,
-    getCurrentReplacementTab,
-    replacement,
-  ]);
+  };
 
   const undoLastReplacement = useCallback(async () => {
     const currentTab = await getCurrentReplacementTab();
     if (!currentTab) return;
+    if (currentTab.mode === "rich") {
+      if (
+        richRuntime?.editor &&
+        richRuntime ===
+          richDocumentSessionManager.getRuntime(
+            getEditorDocumentPath(currentTab),
+          )
+      )
+        undoRichReplacement(richRuntime);
+      return;
+    }
     const undoKey = `${groupId}:${tabId}:${getEditorDocumentPath(currentTab)}`;
     const undoStack = replacementUndoStacksRef.current.get(undoKey);
     if (!undoStack) return;
@@ -475,7 +502,13 @@ export function EditorWorkspace({
     if (previousContent === null) return;
     if (undoStack.size === 0) replacementUndoStacksRef.current.delete(undoKey);
     applyFindReplacement(previousContent, false);
-  }, [applyFindReplacement, getCurrentReplacementTab, groupId, tabId]);
+  }, [
+    applyFindReplacement,
+    getCurrentReplacementTab,
+    groupId,
+    tabId,
+    richRuntime,
+  ]);
 
   // textarea 和 Chromium Selection 仅支持一个连续选区，禁止把中间正文纳入替换。
   const canSelectAllMatches =
@@ -500,20 +533,18 @@ export function EditorWorkspace({
       return;
     }
 
-    const root =
-      (tabDocumentPath
-        ? richDocumentSessionManager.getRuntime(tabDocumentPath)?.surface
-        : null) ?? editorRootRef.current;
-    if (!root) return;
-    const ranges = collectEditorFindRanges(root, findQuery, findOptions);
-    selectEditorFindRanges(ranges);
+    const view = richRuntime?.editor?.prosemirrorView;
+    if (!view || view.state.doc !== richDoc || !richMatches[0]) return;
+    const range = richMatchRange(view, richMatches[0]);
+    if (range) selectEditorFindRanges([range]);
   }, [
-    findOptions,
+    richRuntime,
+    richMatches,
+    richDoc,
     findQuery,
     canSelectAllMatches,
     rawMatches,
     tabContent,
-    tabDocumentPath,
     tabMode,
   ]);
 
@@ -559,8 +590,8 @@ export function EditorWorkspace({
         onClose={closeFindWidget}
         onToggleReplace={() => setIsReplaceOpen((current) => !current)}
         onOptionsChange={setFindOptions}
-        onReplaceCurrent={replaceCurrentMatch}
-        onReplaceAll={replaceAllMatches}
+        onReplaceCurrent={() => replaceMatches(false)}
+        onReplaceAll={() => replaceMatches(true)}
         canSelectAllMatches={canSelectAllMatches}
         onSelectAllMatches={selectAllMatches}
         onUndoReplace={undoLastReplacement}
