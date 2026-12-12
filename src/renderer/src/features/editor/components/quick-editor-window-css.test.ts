@@ -31,7 +31,10 @@ describe("quick editor window stylesheet", () => {
     )?.[1];
 
     expect(editorRule).toBeDefined();
-    expect(editorRule).toMatch(/padding:\s*22px 42px 96px 72px;/);
+    expect(editorRule).toContain("padding-block: 22px 96px;");
+    expect(editorRule).toContain(
+      "padding-inline: min(45%, 72px) clamp(12px, 50% - 160px, 42px);",
+    );
   });
 
   it("keeps collapse and close available at the minimum width", () => {

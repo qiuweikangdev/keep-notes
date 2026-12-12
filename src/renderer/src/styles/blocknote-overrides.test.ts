@@ -73,7 +73,14 @@ describe("blocknote overrides stylesheet", () => {
     expect(editorRule).toMatch(/margin:\s*0;/);
     expect(editorRule).toMatch(/padding-top:\s*20px;/);
     expect(editorRule).toMatch(
-      /padding-inline:\s*max\(72px,\s*var\(--editor-padding,\s*72px\)\);/,
+      /--rich-gutter:\s*clamp\(\s*12px,\s*50% - 160px,\s*max\(72px,\s*var\(--editor-padding,\s*72px\)\)\s*\);/,
+    );
+    expect(editorRule).toContain(
+      "padding-inline-start: min(45%, max(72px, var(--rich-gutter)))",
+    );
+    expect(editorRule).toContain("padding-inline-end: var(--rich-gutter)");
+    expect(getRule(".rich-virtual-preview .bn-editor-preview")).not.toContain(
+      "padding-inline",
     );
     expect(editorRule).not.toMatch(/margin:\s*0 auto/);
     expect(editorRule).not.toMatch(/max-width:/);

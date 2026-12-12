@@ -75,7 +75,10 @@
   width: 100%;
   margin: 0;
   padding-top: 20px;
-  padding-inline: max(72px, var(--editor-padding, 72px));
+  /* 分栏先收紧右侧留白，左侧给块菜单和引用悬停区留出 72px。极小浮窗仍需留出可编辑区域。 */
+  --rich-gutter: clamp(12px, 50% - 160px, max(72px, var(--editor-padding, 72px)));
+  padding-inline-start: min(45%, max(72px, var(--rich-gutter)));
+  padding-inline-end: var(--rich-gutter);
   padding-bottom: 30vh;
   font-size: var(--editor-font-size, 16px);
   line-height: var(--editor-line-height, 1.75);
@@ -1131,5 +1134,4 @@ html.rich-editor-selection-drag-locked * {
 
 .rich-virtual-preview .bn-editor-preview {
   background: transparent !important;
-  padding-inline: var(--editor-padding);
 }

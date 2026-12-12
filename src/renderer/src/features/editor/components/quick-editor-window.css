@@ -155,7 +155,8 @@
 
 .quick-editor-window__editor .bn-editor {
   min-height: 100%;
-  padding: 22px 42px 96px 72px;
+  padding-block: 22px 96px;
+  padding-inline: min(45%, 72px) clamp(12px, 50% - 160px, 42px);
   background: transparent !important;
 }
 
