@@ -288,6 +288,8 @@ describe("MarkdownSourceEditor", () => {
         name: "Markdown 源码",
       }),
     ).toHaveStyle({
+      paddingInline: "clamp(12px, 6%, 40px)",
+      paddingBlock: "clamp(12px, 5%, 32px)",
       fontFamily: '"SF Mono", monospace',
       fontSize: "18px",
       lineHeight: "1.9",

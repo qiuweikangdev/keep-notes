@@ -314,6 +314,9 @@ export const MarkdownSourceEditor = forwardRef<
   );
 
   const editorStyle: CSSProperties = {
+    // 窄分栏和浮窗按面板宽度收紧留白，宽屏保留原来的 40 / 32 像素上限。
+    paddingInline: "clamp(12px, 6%, 40px)",
+    paddingBlock: "clamp(12px, 5%, 32px)",
     fontFamily,
     fontSize: fontSize ? `${fontSize}px` : undefined,
     lineHeight,
@@ -324,7 +327,7 @@ export const MarkdownSourceEditor = forwardRef<
       key={resetKey ?? undefined}
       aria-label="Markdown 源码"
       aria-description="按 Esc 后再按 Tab 或 Shift+Tab，可将焦点移出编辑器。"
-      className="h-full w-full resize-none bg-transparent px-10 py-8 font-mono text-[14px] leading-7 text-[var(--text-primary)] outline-none"
+      className="block h-full w-full resize-none bg-transparent font-mono text-[14px] leading-7 text-[var(--text-primary)] outline-none"
       style={{ ...editorStyle, ...style }}
       value={sourceToTextarea(value)}
       spellCheck={false}
