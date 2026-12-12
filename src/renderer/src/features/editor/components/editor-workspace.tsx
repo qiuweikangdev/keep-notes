@@ -47,6 +47,7 @@ import {
   replaceRichMatches,
   revealCodeHit,
   richMatchRange,
+  richMatchRanges,
   undoRichReplacement,
 } from "../lib/rich-find";
 import { useSplitSourceEdit } from "../lib/use-split-source-edit";
@@ -268,28 +269,22 @@ export function EditorWorkspace({
       const active = richMatches[activeFindIndex];
       if (navigate && view && active) revealCodeHit(view, active);
       const ranges = view
-        ? richMatches.map((match) => richMatchRange(view, match))
+        ? richMatchRanges(view, richMatches)
         : collectEditorFindRanges(root, findQuery, findOptions);
-      if (!view) setRichMatchCount(ranges.length);
+      if (!view && typeof ranges !== "function")
+        setRichMatchCount(ranges.length);
       if (navigate) {
         findScrollTargetRef.current = scrollTarget;
-        scrollRangeIntoView(ranges[activeFindIndex]);
+        scrollRangeIntoView(
+          typeof ranges === "function"
+            ? ranges()[activeFindIndex]
+            : ranges[activeFindIndex],
+        );
       }
-      // 正文 Range 可以复用，代码行会随 CodeMirror 的滚动而重建。
-      const codeIndices = richMatches.flatMap((match, i) =>
-        match.codePos === undefined ? [] : [i],
-      );
       clearEditorFindHighlights();
       clearFallbackHighlights = renderEditorFindHighlightFallback(
         root,
-        view && codeIndices.length
-          ? () => {
-              if (view.isDestroyed || view.state.doc !== richDoc) return [];
-              for (const i of codeIndices)
-                ranges[i] = richMatchRange(view, richMatches[i]);
-              return ranges;
-            }
-          : ranges,
+        ranges,
         activeFindIndex,
       );
     });

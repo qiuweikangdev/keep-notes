@@ -4,7 +4,7 @@ import { closeHistory, undo } from "@tiptap/pm/history";
 import { EditorView as CodeMirrorView } from "@codemirror/view";
 import { foldedRanges } from "@codemirror/language";
 import { revealEditorCodeMatch } from "./editor-code-viewport";
-import type { RichBlockNoteRuntime } from "../components/blocknote-editor";
+import type { RichEditor } from "./editor-types";
 import { findTextMatches, type FindTextOptions } from "./find-in-file";
 
 export interface RichMatch {
@@ -92,10 +92,32 @@ export function richMatchRange(view: EditorView, match: RichMatch) {
   return range.collapsed ? undefined : range;
 }
 
+interface RichFindTarget {
+  editor: RichEditor;
+  markUserIntent?: () => void;
+}
+
+// 普通段落复用 Range，CodeMirror 滚动后按原序号重新获取虚拟行。
+export function richMatchRanges(view: EditorView, matches: RichMatch[]) {
+  const doc = view.state.doc;
+  const codeIndices: number[] = [];
+  const ranges = matches.map((match, index) => {
+    if (match.codePos === undefined) return richMatchRange(view, match);
+    codeIndices.push(index);
+    return undefined;
+  });
+  if (!codeIndices.length) return ranges;
+  return () => {
+    if (view.isDestroyed || view.state.doc !== doc) return [];
+    for (const i of codeIndices) ranges[i] = richMatchRange(view, matches[i]);
+    return ranges;
+  };
+}
+
 const replacementDocs = new WeakMap<EditorView, ProseMirrorNode[]>();
 
 export function replaceRichMatches(
-  runtime: RichBlockNoteRuntime,
+  runtime: RichFindTarget,
   matches: RichMatch[],
   replacement: string,
 ) {
@@ -108,7 +130,7 @@ export function replaceRichMatches(
     tr.insertText(replacement, from, to);
   }
   if (!tr.docChanged || tr.doc.eq(view.state.doc)) return;
-  runtime.markUserIntent();
+  runtime.markUserIntent?.();
   view.dispatch(tr);
   view.dispatch(closeHistory(view.state.tr));
   const history = replacementDocs.get(view) ?? [];
@@ -117,14 +139,14 @@ export function replaceRichMatches(
   replacementDocs.set(view, history);
 }
 
-export function undoRichReplacement(runtime: RichBlockNoteRuntime) {
+export function undoRichReplacement(runtime: RichFindTarget) {
   const view = runtime.editor.prosemirrorView;
   const history = replacementDocs.get(view);
   // 只撤销仍处于栈顶的替换，不把替换后的手动输入一并撤掉。
   if (!history?.at(-1)?.eq(view.state.doc)) return;
   if (
     undo(view.state, (transaction) => {
-      runtime.markUserIntent();
+      runtime.markUserIntent?.();
       view.dispatch(transaction);
     })
   )

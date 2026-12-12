@@ -49,7 +49,6 @@ import {
 import { scheduleStableEditorBlockScroll } from "../lib/editor-viewport";
 import {
   clearEditorFindHighlights,
-  collectEditorFindRanges,
   renderEditorFindHighlightFallback,
   selectEditorFindRanges,
   scrollRangeIntoView,
@@ -68,6 +67,14 @@ import {
   resolveEditorImageUrl,
   serializeMarkdown,
 } from "../lib/markdown";
+import {
+  findRichMatches,
+  replaceRichMatches,
+  richMatchRange,
+  richMatchRanges,
+  revealCodeHit,
+  undoRichReplacement,
+} from "../lib/rich-find";
 import { FindWidget } from "./find-widget";
 import { MarkdownSourceEditor } from "./markdown-source-editor";
 import {
@@ -296,7 +303,9 @@ export function QuickEditorWindow() {
     QuickEditorOutlineHeading[]
   >([]);
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
-  const [findContent, setFindContent] = useState("");
+  const [, refreshFind] = useState(0);
+  const [navigationRequest, setNavigationRequest] = useState(0);
+  const lastFindTarget = useRef("");
   const [findQuery, setFindQuery] = useState("");
   const [replacement, setReplacement] = useState("");
   const [findOptions, setFindOptions] = useState<FindTextOptions>({});
@@ -457,9 +466,19 @@ export function QuickEditorWindow() {
 
   const rawMatches = useMemo(
     () =>
-      findQuery ? findTextMatches(findContent, findQuery, findOptions) : [],
-    [findContent, findOptions, findQuery],
+      isFindOpen && editorMode === "source" && findQuery
+        ? findTextMatches(sourceMarkdown, findQuery, findOptions)
+        : [],
+    [editorMode, isFindOpen, sourceMarkdown, findOptions, findQuery],
   );
+  const richDoc =
+    isFindOpen && editorMode === "rich" ? editor.prosemirrorState.doc : null;
+  const richMatches = useMemo(
+    () => (richDoc ? findRichMatches(richDoc, findQuery, findOptions) : []),
+    [richDoc, findQuery, findOptions],
+  );
+  const matchCount =
+    editorMode === "source" ? rawMatches.length : richMatches.length;
 
   const readCollapsedState = useCallback(async (): Promise<boolean | null> => {
     try {
@@ -544,8 +563,7 @@ export function QuickEditorWindow() {
     const source = sourceRef.current;
     const sourceContent = lastSyncedContentRef.current;
     const baseline = serializedBaselineRef.current;
-    const shouldRefreshFind = isFindOpenRef.current;
-    if (!source && !shouldRefreshFind) return;
+    if (!source) return;
 
     const revision = ++syncRevisionRef.current;
     void serializeMarkdown(editor, editor.document).then((serialized) => {
@@ -561,7 +579,6 @@ export function QuickEditorWindow() {
       );
       serializedBaselineRef.current = serialized;
       lastSyncedContentRef.current = content;
-      if (shouldRefreshFind) setFindContent(content);
       if (!source || sourceContent === null) return;
       if (markdownEquals(content, sourceContent)) return;
 
@@ -616,7 +633,6 @@ export function QuickEditorWindow() {
       sourceMarkdownRef.current = content;
       sourceModeRichSnapshotRef.current = content;
       setSourceMarkdown(content);
-      setFindContent(content);
       editor.replaceBlocks(editor.document, blocks);
       syncDirtyState(hasUnsavedQuickEditorContent(content, source));
     },
@@ -633,7 +649,6 @@ export function QuickEditorWindow() {
       setSourceMarkdown(content);
       lastSyncedContentRef.current = content;
       syncDirtyState(content.trim().length > 0);
-      if (isFindOpenRef.current) setFindContent(content);
       if (!source || previousContent === content) return;
       window.electronAPI.syncQuickEditorContent({ content, source });
     },
@@ -646,27 +661,29 @@ export function QuickEditorWindow() {
         editor.document as unknown as QuickEditorBlock[],
       ),
     );
+    // 查找直接读取可见文档，无需为独立浮窗的每次输入额外序列化 Markdown。
+    if (isFindOpenRef.current) refreshFind((previous) => previous + 1);
     syncContentToSource();
     handleOutlineDocumentChange();
   }, editor);
 
   useEffect(() => {
-    setActiveFindIndex(findQuery && rawMatches.length > 0 ? 0 : -1);
+    setActiveFindIndex(findQuery && matchCount > 0 ? 0 : -1);
   }, [
     findOptions.matchCase,
     findOptions.useRegex,
     findOptions.wholeWord,
     findQuery,
-    rawMatches.length,
+    matchCount,
   ]);
 
   useEffect(() => {
     setActiveFindIndex((currentIndex) => {
-      if (rawMatches.length === 0) return -1;
+      if (matchCount === 0) return -1;
       if (currentIndex < 0) return 0;
-      return Math.min(currentIndex, rawMatches.length - 1);
+      return Math.min(currentIndex, matchCount - 1);
     });
-  }, [rawMatches.length]);
+  }, [matchCount]);
 
   useEffect(() => {
     if (!isFindOpen || !findQuery) {
@@ -698,14 +715,28 @@ export function QuickEditorWindow() {
     const frame = window.requestAnimationFrame(() => {
       const root = editor.domElement;
       if (!root) return;
-      const ranges = collectEditorFindRanges(root, findQuery, findOptions);
+      const view = editor.prosemirrorView;
+      if (view.isDestroyed || view.state.doc !== richDoc) return;
+      const active = richMatches[activeFindIndex];
+      const key = JSON.stringify([
+        findQuery,
+        findOptions,
+        activeFindIndex,
+        navigationRequest,
+        findFocusRequestKey,
+      ]);
+      if (active && key !== lastFindTarget.current) {
+        lastFindTarget.current = key;
+        revealCodeHit(view, active);
+        scrollRangeIntoView(richMatchRange(view, active));
+      }
+      const ranges = richMatchRanges(view, richMatches);
       clearEditorFindHighlights();
       clearFallbackHighlights = renderEditorFindHighlightFallback(
         root,
         ranges,
         activeFindIndex,
       );
-      scrollRangeIntoView(ranges[activeFindIndex]);
     });
 
     return () => {
@@ -717,7 +748,10 @@ export function QuickEditorWindow() {
     editor,
     editorMode,
     rawMatches,
-    findContent,
+    richMatches,
+    richDoc,
+    navigationRequest,
+    findFocusRequestKey,
     findOptions,
     findQuery,
     isFindOpen,
@@ -734,10 +768,7 @@ export function QuickEditorWindow() {
     isFindOpenRef.current = true;
     setIsFindOpen(true);
     setFindFocusRequestKey((current) => current + 1);
-    // 独立浮窗平时无需持续序列化；打开搜索时再刷新当前 Markdown 快照。
-    if (editorMode === "source") setFindContent(sourceMarkdownRef.current);
-    else syncContentToSource();
-  }, [editorMode, syncContentToSource]);
+  }, []);
 
   const closeFindWidget = useCallback(() => {
     isFindOpenRef.current = false;
@@ -983,87 +1014,60 @@ export function QuickEditorWindow() {
     [cancelActiveHeadingUpdate, editor, updateActiveHeading],
   );
 
-  const stepMatch = useCallback(
-    (direction: 1 | -1) => {
-      setActiveFindIndex((currentIndex) =>
-        getSteppedMatchIndex(currentIndex, rawMatches.length, direction),
+  const stepMatch = (direction: 1 | -1) => {
+    setNavigationRequest((previous) => previous + 1);
+    setActiveFindIndex((current) =>
+      getSteppedMatchIndex(current, matchCount, direction),
+    );
+  };
+
+  const replaceMatches = (all: boolean) => {
+    if (!matchCount) return;
+    if (editorMode === "rich") {
+      if (editor.prosemirrorState.doc !== richDoc) return;
+      replaceRichMatches(
+        { editor },
+        all
+          ? richMatches
+          : richMatches.slice(activeFindIndex, activeFindIndex + 1),
+        replacement,
       );
-    },
-    [rawMatches.length],
-  );
+      return;
+    }
+    if (sourceMarkdown !== sourceMarkdownRef.current) return;
+    const next = all
+      ? replaceAllTextMatches(sourceMarkdown, rawMatches, replacement)
+      : replaceTextMatch(
+          sourceMarkdown,
+          rawMatches[activeFindIndex],
+          replacement,
+        );
+    if (next === sourceMarkdown) return;
+    replacementUndoStackRef.current.push(sourceMarkdown, next);
+    handleSourceChange(next);
+  };
 
-  const applyFindReplacement = useCallback(
-    async (content: string, shouldPushUndo = true) => {
-      const currentContent = findContent;
-      if (content === currentContent) return;
-      if (editorMode === "source") {
-        if (shouldPushUndo)
-          replacementUndoStackRef.current.push(currentContent, content);
-        handleSourceChange(content);
-        return;
-      }
-      const revision = ++syncRevisionRef.current;
-
-      try {
-        const blocks = await parseMarkdown(editor, content);
-        const baseline = await serializeMarkdown(editor, blocks);
-        if (revision !== syncRevisionRef.current) return;
-
-        if (shouldPushUndo) {
-          replacementUndoStackRef.current.push(currentContent, content);
-        }
-        const source = sourceRef.current;
-        lastSyncedContentRef.current = content;
-        serializedBaselineRef.current = baseline;
-        setFindContent(content);
-        editor.replaceBlocks(editor.document, blocks);
-
-        // 替换属于明确编辑，更新基线后主动同步一次，避免初始化保护把它识别为无变化。
-        if (source) {
-          window.electronAPI.syncQuickEditorContent({ content, source });
-        }
-      } catch {
-        // 替换后的 Markdown 无法解析时保留当前内容，避免损坏浮窗草稿。
-      }
-    },
-    [editor, editorMode, findContent, handleSourceChange],
-  );
-
-  const replaceCurrentMatch = useCallback(() => {
-    const match = rawMatches[activeFindIndex];
-    if (!match) return;
-    void applyFindReplacement(
-      replaceTextMatch(findContent, match, replacement),
+  const undoLastReplacement = () => {
+    if (editorMode === "rich") {
+      undoRichReplacement({ editor });
+      return;
+    }
+    const previous = replacementUndoStackRef.current.pop(
+      sourceMarkdownRef.current,
     );
-  }, [
-    activeFindIndex,
-    applyFindReplacement,
-    findContent,
-    rawMatches,
-    replacement,
-  ]);
+    if (previous !== null) handleSourceChange(previous);
+  };
 
-  const replaceAllMatches = useCallback(() => {
-    if (rawMatches.length === 0) return;
-    void applyFindReplacement(
-      replaceAllTextMatches(findContent, rawMatches, replacement),
-    );
-  }, [applyFindReplacement, findContent, rawMatches, replacement]);
-
-  const undoLastReplacement = useCallback(async () => {
-    const currentContent = await getCurrentEditorContent();
-    const previousContent = replacementUndoStackRef.current.pop(currentContent);
-    if (previousContent === null) return;
-    void applyFindReplacement(previousContent, false);
-  }, [applyFindReplacement, getCurrentEditorContent]);
-
-  const selectAllMatches = useCallback(() => {
-    if (!findQuery || rawMatches.length === 0) return;
-    const root = editor.domElement;
-    if (!root) return;
-    const ranges = collectEditorFindRanges(root, findQuery, findOptions);
-    selectEditorFindRanges(ranges);
-  }, [editor, findOptions, findQuery, rawMatches.length]);
+  const selectAllMatches = () => {
+    if (
+      editorMode !== "rich" ||
+      richMatches.length !== 1 ||
+      editor.prosemirrorState.doc !== richDoc
+    )
+      return;
+    const range = richMatchRange(editor.prosemirrorView, richMatches[0]);
+    if (range) selectEditorFindRanges([range]);
+  };
 
   useEffect(() => {
     const bridgeWindow = window as QuickEditorBridgeWindow;
@@ -1149,7 +1153,6 @@ export function QuickEditorWindow() {
         sourceMarkdownRef.current = initialContent.content;
         sourceModeRichSnapshotRef.current = initialContent.content;
         setSourceMarkdown(initialContent.content);
-        setFindContent(initialContent.content);
         // 打开文档只建立初始基线，不能撤回到空白占位或上一次浮窗的文档。
         runWithoutRichTextUndoHistory(editor, () =>
           editor.replaceBlocks(editor.document, blocks),
@@ -1218,7 +1221,6 @@ export function QuickEditorWindow() {
         sourceMarkdownRef.current = content.content;
         sourceModeRichSnapshotRef.current = content.content;
         setSourceMarkdown(content.content);
-        setFindContent(content.content);
         editor.replaceBlocks(editor.document, blocks);
         syncDirtyState(
           hasUnsavedQuickEditorContent(content.content, content.source),
@@ -1408,7 +1410,6 @@ export function QuickEditorWindow() {
 
       lastSyncedContentRef.current = sourceContent;
       serializedBaselineRef.current = baseline;
-      setFindContent(sourceContent);
       editor.replaceBlocks(editor.document, blocks);
       setEditorMode("rich");
     } catch {
@@ -1558,7 +1559,7 @@ export function QuickEditorWindow() {
           query={findQuery}
           replacement={replacement}
           activeIndex={activeFindIndex}
-          matchCount={rawMatches.length}
+          matchCount={matchCount}
           options={findOptions}
           onQueryChange={setFindQuery}
           onReplacementChange={setReplacement}
@@ -1566,10 +1567,10 @@ export function QuickEditorWindow() {
           onClose={closeFindWidget}
           onToggleReplace={() => setIsReplaceOpen((current) => !current)}
           onOptionsChange={setFindOptions}
-          onReplaceCurrent={replaceCurrentMatch}
-          onReplaceAll={replaceAllMatches}
+          onReplaceCurrent={() => replaceMatches(false)}
+          onReplaceAll={() => replaceMatches(true)}
           onSelectAllMatches={selectAllMatches}
-          canSelectAllMatches={editorMode === "rich"}
+          canSelectAllMatches={editorMode === "rich" && matchCount === 1}
           onUndoReplace={undoLastReplacement}
         />
         {editorMode === "rich" ? (

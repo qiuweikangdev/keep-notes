@@ -88,6 +88,56 @@ it("retains newer source input while an older remote update is parsing", async (
   expect(input).toHaveValue("LOCAL NEWER");
 });
 
+it("keeps hidden link targets unchanged on rich replacement and undo in a floating window", async () => {
+  vi.stubGlobal("scrollBy", vi.fn());
+  Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+    configurable: true,
+    value: () => new DOMRect(0, 0, 10, 10),
+  });
+  Object.defineProperty(Range.prototype, "getClientRects", {
+    configurable: true,
+    value: () => [],
+  });
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    value: vi.fn(),
+  });
+  try {
+    const { input, sync, source } = await renderSource();
+    const original = "[说明](./demo.md)\n\n可见 demo";
+    fireEvent.change(input, { target: { value: original } });
+    fireEvent.click(screen.getByRole("button", { name: "切换模式" }));
+    await screen.findByText("可见 demo");
+    sync.mockClear();
+    fireEvent.keyDown(screen.getByRole("main", { name: "快速编辑器" }), {
+      key: "f",
+      metaKey: true,
+    });
+    const find = screen.getByPlaceholderText("查找");
+    fireEvent.change(find, { target: { value: "demo" } });
+    await screen.findByText("1/1");
+    fireEvent.click(screen.getByRole("button", { name: "展开替换" }));
+    fireEvent.change(screen.getByPlaceholderText("替换"), {
+      target: { value: "book" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "替换全部匹配" }));
+    await waitFor(() =>
+      expect(sync).toHaveBeenLastCalledWith({
+        source,
+        content: "[说明](./demo.md)\n\n可见 book",
+      }),
+    );
+    fireEvent.keyDown(find, { key: "z", metaKey: true });
+    await waitFor(() =>
+      expect(sync).toHaveBeenLastCalledWith({ source, content: original }),
+    );
+  } finally {
+    Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
+    Reflect.deleteProperty(Range.prototype, "getClientRects");
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  }
+});
+
 it("finds and replaces the current source content", async () => {
   const { input, sync, source } = await renderSource();
   fireEvent.change(input, { target: { value: "Alpha Beta Alpha" } });
