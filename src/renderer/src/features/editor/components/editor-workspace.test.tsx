@@ -164,7 +164,7 @@ describe("EditorWorkspace split rich editor mount", () => {
     state.setActiveTab("group-1", "tab-1");
     const view = render(<EditorWorkspace groupId="group-1" tabId="tab-1" />);
     const source = () =>
-      view.getByRole<HTMLTextAreaElement>("textbox", {
+      view.getByRole("textbox", {
         name: "Markdown 源码",
       });
     fireEvent.scroll(source(), { target: { scrollTop: 321 } });
