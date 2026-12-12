@@ -27,6 +27,32 @@ function ControlledSource({ initial }: { initial: string }) {
 }
 
 describe("MarkdownSourceEditor", () => {
+  it("lets Escape then Tab move focus once in either direction", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <button>上一个</button>
+        <ControlledSource initial="正文" />
+        <button>下一个</button>
+      </>,
+    );
+    const textarea = screen.getByRole<HTMLTextAreaElement>("textbox");
+    textarea.focus();
+    await user.keyboard("{Escape}");
+    await user.tab();
+    expect(screen.getByRole("button", { name: "下一个" })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(textarea).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await user.tab({ shift: true });
+    expect(screen.getByRole("button", { name: "上一个" })).toHaveFocus();
+    expect(textarea).toHaveValue("正文");
+    textarea.focus();
+    textarea.setSelectionRange(0, 0);
+    await user.tab();
+    expect(textarea).toHaveFocus();
+    expect(textarea).toHaveValue("  正文");
+  });
   it("sends a localized native edit for undoable source shortcuts", () => {
     render(<ControlledSource initial={"首行\r\n正文\r\n尾行"} />);
     const textarea = screen.getByRole<HTMLTextAreaElement>("textbox");

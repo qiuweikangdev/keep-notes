@@ -206,6 +206,7 @@ export const MarkdownSourceEditor = forwardRef<
   ref,
 ) {
   const initialScroll = useRef({ resetKey, scrollTop });
+  const releaseTab = useRef(false);
   const pendingSelection = useRef<{
     textarea: HTMLTextAreaElement;
     value: string;
@@ -233,6 +234,15 @@ export const MarkdownSourceEditor = forwardRef<
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+      // 保持 Tab 缩进习惯，同时提供一次性的原生键盘焦点导航出口。
+      if (event.key === "Escape") {
+        releaseTab.current = true;
+        return;
+      }
+      if (event.key === "Shift") return;
+      const navigate = releaseTab.current && event.key === "Tab";
+      releaseTab.current = false;
+      if (navigate) return;
       const textarea = event.currentTarget;
       const start = textarea.selectionStart;
       const end = textarea.selectionEnd;
@@ -304,12 +314,19 @@ export const MarkdownSourceEditor = forwardRef<
     <textarea
       key={resetKey ?? undefined}
       aria-label="Markdown 源码"
+      aria-description="按 Esc 后再按 Tab 或 Shift+Tab，可将焦点移出编辑器。"
       className="h-full w-full resize-none bg-transparent px-10 py-8 font-mono text-[14px] leading-7 text-[var(--text-primary)] outline-none"
       style={{ ...editorStyle, ...style }}
       value={sourceToTextarea(value)}
       spellCheck={false}
       onChange={(event) => change(event.target.value)}
       onKeyDown={handleKeyDown}
+      onBlur={() => {
+        releaseTab.current = false;
+      }}
+      onPointerDown={() => {
+        releaseTab.current = false;
+      }}
       onScroll={(event) => onScrollTopChange(event.currentTarget.scrollTop)}
       ref={setTextareaRef}
     />
