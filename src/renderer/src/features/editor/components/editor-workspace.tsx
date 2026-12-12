@@ -42,6 +42,7 @@ import { editorFindController } from "../lib/editor-find-controller";
 import { EditorReplacementHistory } from "../lib/editor-replacement-history";
 import { useSplitSourceEdit } from "../lib/use-split-source-edit";
 import { sourceToTextarea } from "../lib/source-line-endings";
+import { revealSourceSelection } from "../lib/source-find-highlight";
 import { EditorStateView } from "./editor-state-view";
 import { FindWidget } from "./find-widget";
 import { MarkdownSourceEditor } from "./markdown-source-editor";
@@ -287,19 +288,20 @@ export function EditorWorkspace({
     const start = sourceToTextarea(tabContent.slice(0, match.start)).length;
     const end =
       start + sourceToTextarea(tabContent.slice(match.start, match.end)).length;
-    textarea.setSelectionRange(start, end);
+    return revealSourceSelection(textarea, start, end);
   });
 
   useEffect(() => {
     if (!isFindOpen || !findQuery || tabMode !== "source") return;
     // 正文输入仅重新统计命中数。查找或翻页时才定位，避免下一帧劫持用户选区。
-    revealSourceMatch();
+    return revealSourceMatch();
   }, [
     activeFindIndex,
     findQuery,
     findOptions,
     isFindOpen,
     navigationRequest,
+    tabContent,
     tabMode,
     tabId,
     tabDocumentPath,
@@ -575,7 +577,7 @@ export function EditorWorkspace({
                 。已保留完整源码，请修正后重试富文本模式。
               </div>
             ) : null}
-            <div className="min-h-0 flex-1">
+            <div className="relative min-h-0 flex-1">
               <MarkdownSourceEditor
                 key={tabId}
                 ref={sourceEditorRef}
