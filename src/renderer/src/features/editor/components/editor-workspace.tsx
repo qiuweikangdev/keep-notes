@@ -324,6 +324,12 @@ export function EditorWorkspace({
     clearEditorFindHighlights();
   }, []);
 
+  // 源码正文和通过 portal 挂载的查找框都应把快捷键路由到所在分栏。
+  const activateGroup = useCallback(() => {
+    const state = useEditorStore.getState();
+    if (state.activeGroupId !== groupId) state.setActiveGroupId(groupId);
+  }, [groupId]);
+
   const handleKeyDownCapture = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
@@ -500,6 +506,8 @@ export function EditorWorkspace({
       ref={editorRootRef}
       className="relative flex h-full flex-col overflow-hidden bg-[var(--bg-primary)]"
       onKeyDownCapture={handleKeyDownCapture}
+      onFocusCapture={activateGroup}
+      onPointerDownCapture={activateGroup}
     >
       <FindWidget
         isOpen={isFindOpen}

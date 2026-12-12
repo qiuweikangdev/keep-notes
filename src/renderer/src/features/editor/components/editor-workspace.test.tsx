@@ -133,6 +133,17 @@ describe("EditorWorkspace split rich editor mount", () => {
     expect(editorSaveCoordinator.schedule).not.toHaveBeenCalled();
   });
 
+  it("routes shortcuts to the source pane receiving focus or a second click", () => {
+    useEditorStore.getState().setTabMode("group-2", "tab-2", "source");
+    render(<EditorWorkspace groupId="group-2" tabId="tab-2" />);
+    const source = screen.getByRole("textbox", { name: "Markdown 源码" });
+    fireEvent.focus(source);
+    expect(useEditorStore.getState().activeGroupId).toBe("group-2");
+    act(() => useEditorStore.getState().setActiveGroupId("group-1"));
+    fireEvent.pointerDown(source);
+    expect(useEditorStore.getState().activeGroupId).toBe("group-2");
+  });
+
   it("opens source mode without rewriting trailing blank lines", () => {
     const source = `# Original${"\n".repeat(6)}`;
     useEditorStore.setState((state) => ({
