@@ -25,6 +25,7 @@ beforeEach(() => {
 afterEach(() => {
   document.body.replaceChildren();
   Reflect.deleteProperty(document, "elementFromPoint");
+  Reflect.deleteProperty(document, "caretPositionFromPoint");
   vi.restoreAllMocks();
 });
 
@@ -76,24 +77,21 @@ describe("editor code viewport", () => {
     template.innerHTML = editor.blocksToFullHTML(editor.document);
     const block = template.content.firstElementChild as HTMLElement;
     document.body.append(block);
-    const secondLine = block.querySelectorAll<HTMLElement>(".cm-line")[1];
-    vi.spyOn(secondLine, "getBoundingClientRect").mockReturnValue({
-      bottom: 104,
-      height: 24,
-      left: 40,
-      right: 180,
-      top: 80,
-      width: 140,
-      x: 40,
-      y: 80,
-      toJSON: vi.fn(),
-    });
-    Object.defineProperty(document, "elementFromPoint", {
+    const code = block.querySelector("pre code")!;
+    expect(code.textContent).toBe("first\nsecond\nthird");
+    vi.mocked(Range.prototype.getBoundingClientRect).mockImplementation(
+      function (this: Range) {
+        return new DOMRect(40, this.startOffset === 6 ? 80 : 56, 140, 24);
+      },
+    );
+    Object.defineProperty(document, "caretPositionFromPoint", {
       configurable: true,
-      value: vi.fn(() => secondLine),
+      value: vi.fn(() => ({ offsetNode: code.firstChild, offset: 8 })),
     });
 
-    expect(createEditorCodeLineTarget(block, 2)).toBe(secondLine);
+    expect(
+      createEditorCodeLineTarget(block, 2)?.getBoundingClientRect().top,
+    ).toBe(80);
     expect(
       readEditorCodeViewportAnchor(
         block,
