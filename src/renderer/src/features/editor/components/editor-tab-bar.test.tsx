@@ -229,6 +229,29 @@ describe("editor tab keyboard interaction", () => {
     expect(useEditorStore.getState().panelGroups[0].tabs[0].mode).toBe("rich");
   });
 
+  it.each([
+    ["向右拆分", "horizontal"],
+    ["向下拆分", "vertical"],
+  ])(
+    "splits the clicked background document for %s without replacing the active tab",
+    (name, direction) => {
+      useEditorStore
+        .getState()
+        .setTabContent("group", "two", "updated second document");
+      render(<EditorTabBar groupId="group" />);
+      fireEvent.contextMenu(screen.getByRole("tab", { name: "two.md" }));
+      fireEvent.click(screen.getByRole("menuitem", { name }));
+      const [original, split] = useEditorStore.getState().panelGroups;
+      expect(original.activeTabId).toBe("one");
+      expect(split.direction).toBe(direction);
+      expect(split.tabs[0]).toMatchObject({
+        filePath: "/notes/two.md",
+        content: "updated second document",
+        documentId: "two",
+      });
+    },
+  );
+
   it("routes subsequent commands to the pane that created a tab via its menu", () => {
     useEditorStore.getState().addPanelGroup("horizontal", "group");
     const otherGroup = useEditorStore.getState().panelGroups[1];

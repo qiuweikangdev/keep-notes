@@ -255,20 +255,13 @@ export function EditorTabBar({
     setActiveTab(groupId, tabId);
   };
 
-  const handleSplitRight = () => {
-    if (import.meta.env.DEV) {
-      splitEditorPanel("horizontal", groupId, addPanelGroup);
-      return;
-    }
-    addPanelGroup("horizontal", groupId);
-  };
-
-  const handleSplitDown = () => {
-    if (import.meta.env.DEV) {
-      splitEditorPanel("vertical", groupId, addPanelGroup);
-      return;
-    }
-    addPanelGroup("vertical", groupId);
+  const handleSplit = (
+    direction: "horizontal" | "vertical",
+    sourceId?: string | null,
+  ) => {
+    splitEditorPanel(direction, groupId, (axis, targetGroup) => {
+      addPanelGroup(axis, targetGroup, sourceId ?? undefined);
+    });
   };
 
   const {
@@ -290,8 +283,8 @@ export function EditorTabBar({
     // 确认弹窗关闭右键菜单后仍需锁定原标签，避免误操作当前激活标签。
     tabId: discardTabId ?? contextMenu?.tabId,
     onNewTab: handleNewTab,
-    onSplitRight: handleSplitRight,
-    onSplitDown: handleSplitDown,
+    onSplitRight: () => handleSplit("horizontal", contextMenu?.tabId),
+    onSplitDown: () => handleSplit("vertical", contextMenu?.tabId),
   });
 
   // 右键菜单
@@ -620,8 +613,8 @@ export function EditorTabBar({
           <EditorToolbar
             groupId={groupId}
             onNewTab={handleNewTab}
-            onSplitRight={handleSplitRight}
-            onSplitDown={handleSplitDown}
+            onSplitRight={() => handleSplit("horizontal")}
+            onSplitDown={() => handleSplit("vertical")}
           />
         </div>
       ) : null}

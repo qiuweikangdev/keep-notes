@@ -110,6 +110,7 @@ export interface EditorState {
   addPanelGroup: (
     direction: "horizontal" | "vertical",
     targetGroupId?: string,
+    sourceTabId?: string,
   ) => void;
   removePanelGroup: (groupId: string) => void;
   setActiveGroupId: (groupId: string) => void;
@@ -328,6 +329,7 @@ export const useEditorStore = create<EditorState>()(
         addPanelGroup: (
           direction: "horizontal" | "vertical",
           targetGroupId?: string,
+          sourceTabId?: string,
         ) => {
           const state = get();
           const sourceGroupId = targetGroupId ?? state.activeGroupId;
@@ -336,11 +338,12 @@ export const useEditorStore = create<EditorState>()(
           );
           if (!activeGroup) return;
 
-          const activeTab = activeGroup.tabs.find(
-            (t) => t.id === activeGroup.activeTabId,
-          );
+          // 右键可拆分非活动标签，按菜单来源复制正文和视图状态，原面板保持不变。
+          const sourceId = sourceTabId ?? activeGroup.activeTabId;
+          const activeTab = activeGroup.tabs.find((t) => t.id === sourceId);
+          if (sourceTabId && !activeTab) return;
 
-          // 创建新面板组，复制当前活动标签页
+          // 创建新面板组，复制来源标签页
           const newTab = activeTab
             ? {
                 ...activeTab,
@@ -356,10 +359,7 @@ export const useEditorStore = create<EditorState>()(
             direction,
             splitParentGroupId: activeGroup.id,
           };
-          const sourcePaneKey = toRichPaneKey(
-            activeGroup.id,
-            activeGroup.activeTabId,
-          );
+          const sourcePaneKey = toRichPaneKey(activeGroup.id, sourceId);
           const newPaneKey = toRichPaneKey(newGroup.id, newTab.id);
           richPaneViewStateRegistry.patch(
             newPaneKey,
