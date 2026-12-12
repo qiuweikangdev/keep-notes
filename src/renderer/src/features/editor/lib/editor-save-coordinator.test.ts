@@ -81,6 +81,43 @@ describe("EditorSaveCoordinator", () => {
     expect(coordinator.isOwnWrite("a.md", "saved")).toBe(true);
   });
 
+  it("releases expired snapshots without another read or write to those files", async () => {
+    const coordinator = new EditorSaveCoordinator({
+      delayMs: 800,
+      write: vi.fn().mockResolvedValue(undefined),
+    });
+    for (let n = 0; n < 100; n++) coordinator.schedule(`${n}.md`, "text");
+    await coordinator.flushAll();
+    await vi.advanceTimersByTimeAsync(1500);
+    coordinator.schedule("newer.md", "new text");
+    await coordinator.flush("newer.md");
+
+    // 直接检查存留数量，避免调用 isOwnWrite 触发惰性清理而掩盖泄漏。
+    const snapshots = coordinator["ownWrites"];
+    expect(snapshots.size).toBe(101);
+    await vi.advanceTimersByTimeAsync(500);
+    expect([...snapshots.keys()]).toEqual(["newer.md"]);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(snapshots.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("limits burst retention and evicts the least recently written path", async () => {
+    const coordinator = new EditorSaveCoordinator({
+      delayMs: 800,
+      write: vi.fn().mockResolvedValue(undefined),
+    });
+    for (let n = 0; n < 128; n++) coordinator.schedule(`${n}.md`, "text");
+    await coordinator.flushAll();
+    coordinator.schedule("0.md", "refreshed");
+    coordinator.schedule("extra.md", "extra");
+    await coordinator.flushAll();
+    expect(coordinator.isOwnWrite("0.md", "refreshed")).toBe(true);
+    expect(coordinator.isOwnWrite("1.md", "text")).toBe(false);
+    expect(coordinator.isOwnWrite("extra.md", "extra")).toBe(true);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
   it("marks a write before the filesystem event can arrive", async () => {
     let coordinator: EditorSaveCoordinator;
     const observedOwnWrites: boolean[] = [];

@@ -19,11 +19,13 @@ interface OwnWriteRecord {
 }
 
 const OWN_WRITE_TTL_MS = 2_000;
+const MAX_OWN_WRITE_PATHS = 128;
 
 export class EditorSaveCoordinator {
   private revision = 0;
   private readonly pending = new Map<string, PendingSave>();
   private readonly ownWrites = new Map<string, OwnWriteRecord[]>();
+  private expiryTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly options: EditorSaveCoordinatorOptions) {}
 
@@ -174,7 +176,28 @@ export class EditorSaveCoordinator {
     if (recentWrites.length > 8) {
       recentWrites.splice(0, recentWrites.length - 8);
     }
+    // 按最近写入顺序保留路径，限制短时间内批量保存造成的全文快照堆积。
+    this.ownWrites.delete(path);
     this.ownWrites.set(path, recentWrites);
+    if (this.ownWrites.size > MAX_OWN_WRITE_PATHS) {
+      const oldest = this.ownWrites.keys().next();
+      if (!oldest.done) this.ownWrites.delete(oldest.value);
+    }
+    if (!this.expiryTimer) this.scheduleExpiry(OWN_WRITE_TTL_MS);
+  }
+
+  private scheduleExpiry(delayMs: number): void {
+    // 全部路径共用一个定时器，已关闭的文件也能释放快照。下一轮只等到最早的过期时间。
+    this.expiryTimer = setTimeout(() => {
+      this.expiryTimer = null;
+      let next = Infinity;
+      for (const path of this.ownWrites.keys()) {
+        const active = this.pruneExpiredOwnWrites(path);
+        if (active) next = Math.min(next, active[0].expiresAt);
+      }
+      if (Number.isFinite(next))
+        this.scheduleExpiry(Math.max(0, next - Date.now()));
+    }, delayMs);
   }
 
   private forgetOwnWrite(path: string, content: string): void {
