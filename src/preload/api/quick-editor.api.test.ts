@@ -83,6 +83,29 @@ describe("quick editor preload collapse API", () => {
     );
   });
 
+  it("requests current links and includes opening tabs before creation is acknowledged", () => {
+    const channel = IPC_CHANNELS.QUICK_EDITOR.LINKED_TABS;
+    const callback = vi.fn();
+    const unsubscribe = quickEditorApi.onQuickEditorLinkedTabsChanged(callback);
+    expect(ipcRendererMocks.send).toHaveBeenCalledWith(channel);
+    const listener = ipcRendererMocks.on.mock.calls.find(
+      ([name]) => name === channel,
+    )?.[1];
+    listener({}, ["old"]);
+    const source = { groupId: "group-1", tabId: "new", filePath: null };
+    quickEditorApi.createQuickEditorWindow({ source, content: "" });
+    expect(callback).toHaveBeenLastCalledWith(["old", "new"]);
+    listener({}, []);
+    expect(callback).toHaveBeenLastCalledWith([]);
+    unsubscribe();
+    quickEditorApi.createQuickEditorWindow({ source, content: "" });
+    expect(callback).toHaveBeenCalledTimes(3);
+    expect(ipcRendererMocks.removeListener).toHaveBeenCalledWith(
+      channel,
+      listener,
+    );
+  });
+
   it("subscribes to native collapsed-state changes", () => {
     const callback = vi.fn();
     const unsubscribe = quickEditorApi.onQuickEditorCollapsedChanged(callback);

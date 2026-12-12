@@ -405,6 +405,12 @@ describe("App shortcuts", () => {
         setReminderWindowTheme: vi.fn(),
         consumeQuickEditorContent: vi.fn(async () => null),
         onQuickEditorContentImported: vi.fn(() => () => undefined),
+        onQuickEditorLinkedTabsChanged: vi.fn(
+          (callback: (ids: string[]) => void) => {
+            callback(["tab-1"]);
+            return () => undefined;
+          },
+        ),
         onQuickEditorContentUpdated: vi.fn(() => () => undefined),
         detachQuickEditorSource: vi.fn(),
         syncQuickEditorContent: vi.fn(),
@@ -894,6 +900,39 @@ describe("App shortcuts", () => {
         filePath: "/workspace/notes/today.md",
       },
     });
+  });
+
+  it("only forwards snapshots while the edited tab has a floating editor", () => {
+    let updateLinks!: (ids: string[]) => void;
+    const unsubscribe = vi.fn();
+    window.electronAPI.onQuickEditorLinkedTabsChanged = (callback) => {
+      updateLinks = callback;
+      return unsubscribe;
+    };
+    const view = render(<App />);
+    const notify = appMocks.subscribe.mock.calls[0]?.[0] as (
+      state: EditorStoreSnapshot,
+      previousState: EditorStoreSnapshot,
+    ) => void;
+    const snapshot = (content: string) => ({
+      panelGroups: [
+        { id: "group-1", tabs: [{ id: "tab-1", filePath: null, content }] },
+      ],
+    });
+    const oldState = snapshot("old");
+    const newState = snapshot("x".repeat(100_000));
+    updateLinks([]);
+    notify(newState, oldState);
+    updateLinks(["tab-2"]);
+    notify(newState, oldState);
+    expect(window.electronAPI.syncQuickEditorContent).not.toHaveBeenCalled();
+    updateLinks(["tab-1"]);
+    notify(newState, oldState);
+    updateLinks([]);
+    notify(oldState, newState);
+    expect(window.electronAPI.syncQuickEditorContent).toHaveBeenCalledOnce();
+    view.unmount();
+    expect(unsubscribe).toHaveBeenCalledOnce();
   });
 
   it("detaches a floating-editor source when its tab closes", () => {

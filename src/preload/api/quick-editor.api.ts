@@ -20,6 +20,7 @@ const quickEditorContentUpdatedListeners = new Set<
   (content: QuickEditorWindowContent) => void
 >();
 const pendingQuickEditorContentUpdates: QuickEditorWindowContent[] = [];
+const openingTabListeners = new Set<(tabId: string) => void>();
 
 function dispatchQuickEditorContent(content: QuickEditorWindowContent): void {
   if (quickEditorContentListeners.size === 0) {
@@ -121,6 +122,33 @@ export const quickEditorApi = {
 
   createQuickEditorWindow: (content?: QuickEditorWindowContent): void => {
     ipcRenderer.send(IPC_CHANNELS.QUICK_EDITOR.CREATE_WINDOW, content);
+    // 主进程创建浮窗并回传关联关系之前，也要转发来自该标签的输入。
+    const source = content?.source;
+    if (source)
+      openingTabListeners.forEach((listener) => listener(source.tabId));
+  },
+
+  onQuickEditorLinkedTabsChanged: (
+    callback: (ids: string[]) => void,
+  ): (() => void) => {
+    const channel = IPC_CHANNELS.QUICK_EDITOR.LINKED_TABS;
+    let linkedIds = new Set<string>();
+    const onOpening = (id: string) => {
+      linkedIds.add(id);
+      callback([...linkedIds]);
+    };
+    const listener = (_event: Electron.IpcRendererEvent, ids: string[]) => {
+      linkedIds = new Set(ids);
+      callback(ids);
+    };
+    openingTabListeners.add(onOpening);
+    ipcRenderer.on(channel, listener);
+    // 页面重新加载时浮窗可能已打开，主动获取一次最新关联列表。
+    ipcRenderer.send(channel);
+    return () => {
+      openingTabListeners.delete(onOpening);
+      ipcRenderer.removeListener(channel, listener);
+    };
   },
 
   syncQuickEditorContent: (content: QuickEditorWindowContent): void => {

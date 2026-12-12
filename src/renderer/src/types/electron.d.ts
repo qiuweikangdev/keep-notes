@@ -173,6 +173,9 @@ export interface ElectronAPI {
   showQuickEditorWindow: () => void;
   createQuickEditorWindow: (content?: QuickEditorWindowContent) => void;
   syncQuickEditorContent: (content: QuickEditorWindowContent) => void;
+  onQuickEditorLinkedTabsChanged: (
+    callback: (ids: string[]) => void,
+  ) => () => void;
   detachQuickEditorSource: (source: QuickEditorWindowContent["source"]) => void;
   saveQuickEditorContent: (
     content: string,

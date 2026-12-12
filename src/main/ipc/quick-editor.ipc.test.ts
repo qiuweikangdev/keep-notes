@@ -15,6 +15,7 @@ const quickEditorMocks = vi.hoisted(() => ({
   detachQuickEditorSource: vi.fn(),
   flushQuickEditorContent: vi.fn(),
   getQuickEditorCollapsed: vi.fn(),
+  publishQuickEditorLinkedTabs: vi.fn(),
   returnToMainWindowFromQuickEditor: vi.fn(),
   setQuickEditorCollapsed: vi.fn(),
   showQuickEditorWindow: vi.fn(),
@@ -86,6 +87,15 @@ describe("quick editor collapse IPC", () => {
     expect(handler(event, "true", false)).toBe(false);
     expect(handler(event, true, "false")).toBe(false);
     expect(quickEditorMocks.setQuickEditorCollapsed).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes linked tabs only for the requesting window", () => {
+    const owner = { id: "owner" };
+    utilsMocks.getBrowserWindow.mockReturnValue(owner);
+    getListener(IPC_CHANNELS.QUICK_EDITOR.LINKED_TABS)({}, { id: "ignored" });
+    expect(quickEditorMocks.publishQuickEditorLinkedTabs).toHaveBeenCalledWith(
+      owner,
+    );
   });
 
   it("detaches a source after its main-window tab closes", () => {

@@ -8,6 +8,7 @@ import {
   detachQuickEditorSource,
   flushQuickEditorContent,
   getQuickEditorCollapsed,
+  publishQuickEditorLinkedTabs,
   returnToMainWindowFromQuickEditor,
   saveQuickEditorContent,
   setQuickEditorCollapsed,
@@ -33,6 +34,10 @@ export function registerQuickEditorIpc(): void {
 
   ipcMain.on(IPC_CHANNELS.QUICK_EDITOR.SHOW_WINDOW, (event) => {
     showQuickEditorWindow(getBrowserWindow(event));
+  });
+
+  ipcMain.on(IPC_CHANNELS.QUICK_EDITOR.LINKED_TABS, (event) => {
+    publishQuickEditorLinkedTabs(getBrowserWindow(event));
   });
 
   ipcMain.on(

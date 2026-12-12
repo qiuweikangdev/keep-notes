@@ -203,7 +203,9 @@ function MainApplication() {
   const subscribeToReminderTriggers = useReminderStore(
     (s) => s.subscribeToReminderTriggers,
   );
-  const receivedQuickEditorContentsRef = useRef(new Map<string, string>());
+  const receivedQuickEditorContentRef = useRef<QuickEditorWindowContent | null>(
+    null,
+  );
 
   // 主窗口使用透明底色，让窗口外层的圆角裁切在所有布局下都能生效。
   useTheme({ transparentBackground: true });
@@ -361,13 +363,29 @@ function MainApplication() {
   }, [quickEditorShortcutKeys]);
 
   useEffect(() => {
+    let linkedTabIds: Set<string> | null = null;
+    const unsubscribeLinks = window.electronAPI.onQuickEditorLinkedTabsChanged(
+      (ids) => {
+        linkedTabIds = new Set(ids);
+      },
+    );
     const unsubscribe = useEditorStore.subscribe((state, previousState) => {
+      // 首次查询返回前保留实时同步，之后跳过无浮窗的更新，避免跨进程序列化整篇笔记。
+      if (
+        linkedTabIds?.size === 0 ||
+        state.panelGroups === previousState.panelGroups
+      )
+        return;
       const currentTabIds = new Set(
         state.panelGroups.flatMap((group) => group.tabs.map((tab) => tab.id)),
       );
       for (const previousGroup of previousState.panelGroups) {
         for (const previousTab of previousGroup.tabs) {
-          if (currentTabIds.has(previousTab.id)) continue;
+          if (
+            currentTabIds.has(previousTab.id) ||
+            (linkedTabIds && !linkedTabIds.has(previousTab.id))
+          )
+            continue;
           // 标签关闭后由主进程保留浮窗和文件写入，但切断回主窗口的实时更新。
           window.electronAPI.detachQuickEditorSource({
             groupId: previousGroup.id,
@@ -384,6 +402,7 @@ function MainApplication() {
         if (!previousGroup) continue;
 
         for (const tab of group.tabs) {
+          if (linkedTabIds && !linkedTabIds.has(tab.id)) continue;
           const previousTab = previousGroup.tabs.find(
             (item) => item.id === tab.id,
           );
@@ -394,12 +413,13 @@ function MainApplication() {
             tabId: tab.id,
             filePath: tab.filePath,
           };
-          const sourceKey = getQuickEditorSourceKey(source);
+          const received = receivedQuickEditorContentRef.current;
           if (
-            receivedQuickEditorContentsRef.current.get(sourceKey) ===
-            tab.content
+            received?.source &&
+            received.content === tab.content &&
+            getQuickEditorSourceKey(received.source) ===
+              getQuickEditorSourceKey(source)
           ) {
-            receivedQuickEditorContentsRef.current.delete(sourceKey);
             continue;
           }
 
@@ -411,7 +431,10 @@ function MainApplication() {
       }
     });
 
-    return unsubscribe;
+    return () => {
+      unsubscribeLinks();
+      unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -443,13 +466,13 @@ function MainApplication() {
 
   useEffect(() => {
     const applyLiveContent = (content: QuickEditorWindowContent) => {
-      if (content.source) {
-        receivedQuickEditorContentsRef.current.set(
-          getQuickEditorSourceKey(content.source),
-          content.content,
-        );
+      // Zustand 同步分发本次变更，分发结束后立刻释放全文，避免相同快照常驻。
+      receivedQuickEditorContentRef.current = content;
+      try {
+        restoreQuickEditorSource(content, false);
+      } finally {
+        receivedQuickEditorContentRef.current = null;
       }
-      restoreQuickEditorSource(content, false);
     };
 
     return window.electronAPI.onQuickEditorContentUpdated(applyLiveContent);

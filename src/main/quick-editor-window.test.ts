@@ -475,6 +475,31 @@ describe("quick editor floating window", () => {
     expect(otherWindow.webContents.send).not.toHaveBeenCalled();
   });
 
+  it("publishes only the owner's tab IDs until the final associated window closes", () => {
+    const source = { groupId: "group-1", tabId: "tab-1", filePath: null };
+    const other = {
+      ...windowMocks.mainWindow,
+      webContents: { send: vi.fn() },
+    } as unknown as Electron.BrowserWindow;
+    const send = windowMocks.mainWindow.webContents.send;
+    const channel = IPC_CHANNELS.QUICK_EDITOR.LINKED_TABS;
+    createQuickEditorWindow(
+      { source: { ...source, tabId: "other" }, content: "" },
+      other,
+    );
+    expect(send).not.toHaveBeenCalled();
+    const first = createQuickEditorWindow({ source, content: "test" });
+    const second = createQuickEditorWindow({ source, content: "test" });
+    expect(send).toHaveBeenLastCalledWith(channel, ["tab-1"]);
+    first.destroy();
+    expect(send).toHaveBeenLastCalledWith(channel, ["tab-1"]);
+    second.destroy();
+    expect(send).toHaveBeenLastCalledWith(channel, []);
+    expect(other.webContents.send).toHaveBeenCalledExactlyOnceWith(channel, [
+      "other",
+    ]);
+  });
+
   it("sends initial content only to the floating editor that owns it", () => {
     createQuickEditorWindow({ content: "# First draft", source: null });
     createQuickEditorWindow({ content: "# Second draft", source: null });

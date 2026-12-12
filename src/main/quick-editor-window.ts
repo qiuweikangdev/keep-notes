@@ -276,6 +276,20 @@ function getQuickEditorMainWindow(win: BrowserWindow): BrowserWindow | null {
   return fallback && !fallback.isDestroyed() ? fallback : null;
 }
 
+/** 只向所属主窗口发布有浮窗的标签 ID，多个浮窗共用同一标签时保留到最后一个关闭。 */
+export function publishQuickEditorLinkedTabs(
+  owner: BrowserWindow | null,
+): void {
+  if (!owner || owner.isDestroyed()) return;
+  const ids = new Set<string>();
+  for (const [win, source] of quickEditorWindowSources) {
+    if (!win.isDestroyed() && getQuickEditorMainWindow(win) === owner) {
+      ids.add(source.tabId);
+    }
+  }
+  owner.webContents.send(IPC_CHANNELS.QUICK_EDITOR.LINKED_TABS, [...ids]);
+}
+
 function resolveQuickEditorMainWindow(
   sourceWindow?: BrowserWindow | null,
 ): BrowserWindow | null {
@@ -540,6 +554,7 @@ export function createQuickEditorWindow(
     quickEditorWindowSources.set(win, initialContent.source);
     // 用户再次从主标签显式创建浮窗时，恢复这条来源的双向实时同步。
     clearDetachedQuickEditorSource(mainWindow, initialContent.source);
+    publishQuickEditorLinkedTabs(mainWindow);
   }
   if (!quickEditorWindow || quickEditorWindow.isDestroyed()) {
     quickEditorWindow = win;
@@ -648,7 +663,8 @@ export function createQuickEditorWindow(
       quickEditorMainWindowWasHidden.get(win) === true;
     quickEditorWindows.delete(win);
     quickEditorWindowOwners.delete(win);
-    quickEditorWindowSources.delete(win);
+    if (quickEditorWindowSources.delete(win))
+      publishQuickEditorLinkedTabs(mainWindow);
     quickEditorMainWindowWasHidden.delete(win);
     closingQuickEditorWindows.delete(win);
     closeWithoutReturningWindows.delete(win);

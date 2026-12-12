@@ -27,6 +27,7 @@ export const IPC_CHANNELS = {
   QUICK_EDITOR: {
     SAVE_STATE: "quick-editor:save-state",
     SOURCE_UPDATED: "quick-editor:source-updated",
+    LINKED_TABS: "quick-editor:linked-tabs",
     SET_GLOBAL_SHORTCUT: "quick-editor:set-global-shortcut",
     SHOW_WINDOW: "quick-editor:show-window",
     CREATE_WINDOW: "quick-editor:create-window",
