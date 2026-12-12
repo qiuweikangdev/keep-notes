@@ -1892,7 +1892,7 @@ function persistRichPaneScroll(
   store.setTabScrollTop(owner.groupId, owner.tabId, scrollTop);
 }
 
-const MARKDOWN_PARSER_VERSION = "blocknote-v16";
+const MARKDOWN_PARSER_VERSION = "blocknote-v17";
 
 export function getMarkdownParserCacheVersion(_reloadKey?: number) {
   return MARKDOWN_PARSER_VERSION;
