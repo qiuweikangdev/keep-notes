@@ -8,6 +8,7 @@ export function beginFileTransition(tab: EditorTab, path: string): EditorTab {
   return {
     ...tab,
     pendingFilePath: path,
+    failedFilePath: null,
     loadStatus: "loading",
     errorMessage: null,
     parseErrorMessage: null,
@@ -28,6 +29,7 @@ export function completeFileTransition(
   return {
     ...tab,
     filePath: path,
+    failedFilePath: null,
     pendingFilePath: null,
     content,
     wordCount: content.length,
@@ -55,6 +57,8 @@ export function failFileTransition(
     pendingFilePath: null,
     // 已有文档时继续展示并保持可编辑，仅首次打开失败才进入错误页。
     loadStatus: tab.filePath ? "ready" : "error",
+    // 失败目标只用于重新读取，不能把尚未成功加载的路径当成可写文件。
+    failedFilePath: tab.filePath ? null : path,
     errorMessage: message,
   };
 }

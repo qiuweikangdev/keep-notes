@@ -481,14 +481,16 @@ export function EditorWorkspace({
     return <EditorStateView status="empty" />;
   }
 
-  const fileName = tab.filePath?.split(/[\\/]/).pop() || "未命名";
   if (tab.loadStatus === "error") {
+    const retryPath = tab.failedFilePath ?? tab.filePath;
     return (
       <EditorStateView
         status="error"
-        fileName={fileName}
+        fileName={retryPath?.split(/[\\/]/).pop() || "未命名"}
         message={tab.errorMessage}
-        onRetry={() => tabFilePath && void openFile(tabFilePath, groupId)}
+        onRetry={
+          retryPath ? () => void openFile(retryPath, groupId) : undefined
+        }
       />
     );
   }

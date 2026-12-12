@@ -3,6 +3,7 @@ import {
   act,
   cleanup,
   render,
+  renderHook,
   fireEvent,
   waitFor,
   screen,
@@ -10,6 +11,7 @@ import {
 import { createElement as h } from "react";
 
 import { useEditorStore } from "@/store/editor.store";
+import { useElectron } from "@/hooks/use-electron";
 import { mergeSplitSourceEdit } from "../lib/use-split-source-edit";
 import { EditorBridge } from "@/features/editor/components/editor-bridge";
 import { EditorWorkspace } from "@/features/editor/components/editor-workspace";
@@ -168,6 +170,35 @@ it("大文档第二次输入尚未保存时保留关窗保护", async () => {
 it("两栏修改重叠时不覆盖任一版本", () => {
   expect(mergeSplitSourceEdit("abc", "aXc", "aYc")).toBeNull();
   expect(mergeSplitSourceEdit("abc", "Axbc", "abYc")).toBe("AxbYc");
+});
+
+it("首次打开失败时保留可重试的原路径，不把它当作已打开文件", async () => {
+  useEditorStore.setState({
+    activeGroupId: "g",
+    panelGroups: [
+      {
+        id: "g",
+        activeTabId: "t",
+        direction: "horizontal",
+        tabs: [{ ...base, id: "t", mode: "source" }],
+      },
+    ],
+  });
+  const readFile = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("临时无法读取"))
+    .mockResolvedValue("重新打开");
+  Object.assign(window.electronAPI, { readFile });
+  const { result } = renderHook(() => useElectron());
+  render(h(EditorWorkspace, { groupId: "g", tabId: "t" }));
+  await act(async () => result.current.openFile(path));
+  expect(screen.getByRole("alert")).toHaveTextContent(path);
+  expect(getState().panelGroups[0].tabs[0].filePath).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重试加载" }));
+  await waitFor(() => expect(source().value).toBe("重新打开"));
+  expect(readFile).toHaveBeenCalledTimes(2);
+  expect(readFile).toHaveBeenLastCalledWith(path);
+  expect(getState().panelGroups[0].tabs).toHaveLength(1);
 });
 
 it.each([300, 1000])(

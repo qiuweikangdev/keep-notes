@@ -57,6 +57,7 @@ export interface EditorTab {
   documentId?: string;
   filePath: string | null;
   pendingFilePath: string | null;
+  failedFilePath?: string | null;
   temporaryTitle?: string | null;
   content: string;
   wordCount: number;
