@@ -2724,6 +2724,18 @@ function linkifyBareUrlsInBlock<TBlock>(block: TBlock): TBlock {
   return nextBlock as TBlock;
 }
 
+function containsInlineCode(content: unknown): boolean {
+  return (
+    Array.isArray(content) &&
+    content.some(
+      (item) =>
+        isRecord(item) &&
+        ((isRecord(item.styles) && item.styles.code === true) ||
+          (item.type === "link" && containsInlineCode(item.content))),
+    )
+  );
+}
+
 function getMarkdownImageFromPlainText(content: unknown) {
   const text = getInlineText(content).trim();
   const match = text.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/u);
@@ -2778,6 +2790,8 @@ function createImageBlockFromParagraph<TBlock>(
 
 function promoteMarkdownImageParagraph<TBlock>(block: TBlock): TBlock {
   if (!isRecord(block) || block.type !== "paragraph") return block;
+  // 行内代码中的图片语法属于示例，不能按普通段落兜底提升为图片块。
+  if (containsInlineCode(block.content)) return block;
 
   const image =
     getMarkdownImageFromLinkContent(block.content) ??
@@ -2808,6 +2822,7 @@ function restoreStandaloneHardBreakParagraphs<TBlock>(blocks: TBlock[]) {
     let restoredBlock: Record<string, unknown> = block;
     if (
       block.type === "paragraph" &&
+      !containsInlineCode(block.content) &&
       /^\s*<br\s*\/?>\s*$/iu.test(getInlineText(block.content))
     ) {
       restoredBlock = {

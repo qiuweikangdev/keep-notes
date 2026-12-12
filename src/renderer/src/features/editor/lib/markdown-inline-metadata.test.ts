@@ -8,6 +8,26 @@ import {
 } from "./markdown";
 
 describe("inline Markdown source metadata", () => {
+  it.each(["![demo](a.png)", "<br />", "<br>"])(
+    "keeps %s as literal inline code",
+    async (text) => {
+      const source = "`" + text + "`\n\nOld\n";
+      const editor = BlockNoteEditor.create({ schema: editorSchema });
+      const blocks = await parseMarkdown(editor, source);
+      expect(blocks[0]).toMatchObject({
+        type: "paragraph",
+        content: [{ text, styles: { code: true } }],
+      });
+      const baseline = await serializeMarkdown(editor, blocks);
+      const saved = preserveMarkdownSource(
+        source,
+        baseline,
+        baseline.replace("Old", "New"),
+      );
+      expect(saved).toBe(source.replace("Old", "New"));
+    },
+  );
+
   it.each(["small", "large"] as const)(
     "preserves images and link titles while editing another block (%s)",
     async (size) => {
