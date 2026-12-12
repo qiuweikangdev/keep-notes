@@ -229,6 +229,20 @@ describe("editor tab keyboard interaction", () => {
     expect(useEditorStore.getState().panelGroups[0].tabs[0].mode).toBe("rich");
   });
 
+  it("routes subsequent commands to the pane that created a tab via its menu", () => {
+    useEditorStore.getState().addPanelGroup("horizontal", "group");
+    const otherGroup = useEditorStore.getState().panelGroups[1];
+    render(<EditorTabBar groupId={otherGroup.id} />);
+    fireEvent.contextMenu(screen.getByRole("tab"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "新建标签页" }));
+    const state = useEditorStore.getState();
+    expect(state.activeGroupId).toBe(otherGroup.id);
+    expect(state.panelGroups[1].activeTabId).toBe(
+      state.panelGroups[1].tabs[1].id,
+    );
+    expect(state.panelGroups[0].activeTabId).toBe("one");
+  });
+
   it("keeps an empty minimal pane actionable from its context menu", () => {
     useUIStore.setState({ layout: "minimal" });
     useEditorStore.setState({

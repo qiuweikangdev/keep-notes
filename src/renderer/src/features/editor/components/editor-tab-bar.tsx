@@ -250,7 +250,9 @@ export function EditorTabBar({
   };
 
   const handleNewTab = () => {
-    addTab(groupId);
+    // addTab 只切换组内标签，菜单也可从未激活的面板打开。
+    const tabId = addTab(groupId);
+    setActiveTab(groupId, tabId);
   };
 
   const handleSplitRight = () => {
