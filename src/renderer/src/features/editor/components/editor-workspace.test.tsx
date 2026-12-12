@@ -477,6 +477,37 @@ describe("EditorWorkspace split rich editor mount", () => {
     expect(richTab?.reloadKey).toBe(richReloadKeyBeforeSourceListener);
   });
 
+  it("keeps pending source visible but prevents typing and replacing into the previous file", async () => {
+    const store = useEditorStore.getState();
+    store.setTabMode("group-1", "tab-1", "source");
+    render(<EditorWorkspace groupId="group-1" tabId="tab-1" />);
+    act(() => editorFindController.open("group-1", "tab-1"));
+    fireEvent.change(screen.getByPlaceholderText("查找"), {
+      target: { value: "Large" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "展开替换" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "替换全部匹配" }));
+      store.beginTabLoad("group-1", "tab-1", "next.md");
+    });
+    const source = screen.getByRole("textbox", { name: "Markdown 源码" });
+    fireEvent.change(source, { target: { value: "wrong document" } });
+    expect(editorSaveCoordinator.schedule).not.toHaveBeenCalled();
+    expect(source).toHaveValue("# Large\n");
+    expect(source.closest("[inert]")).not.toBeNull();
+    expect(screen.queryByRole("search")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("正在加载");
+    act(() => store.completeTabLoad("group-1", "tab-1", "next.md", "# New"));
+    const loaded = screen.getByRole("textbox", { name: "Markdown 源码" });
+    expect(loaded.closest("[inert]")).toBeNull();
+    expect(screen.getByRole("search")).toBeVisible();
+    fireEvent.change(loaded, { target: { value: "# Edited" } });
+    expect(editorSaveCoordinator.schedule).toHaveBeenCalledWith(
+      "next.md",
+      "# Edited",
+    );
+  });
+
   it("ignores an old-path external update while a new source file is loading", () => {
     let emitExternalChange: ((content: string) => void) | null = null;
     vi.mocked(subscribeToEditorFile).mockImplementationOnce(

@@ -109,6 +109,33 @@ afterEach(() => {
 });
 
 describe("RichDocumentPane", () => {
+  it("blocks the detached live surface only while its own pane is loading", () => {
+    const runtime = createRuntime(path);
+    const view = render(
+      <>
+        <RichDocumentPane groupId="group-1" tabId="tab-1" path={path} loading />
+        <RichDocumentPane groupId="group-2" tabId="tab-2" path={path} />
+      </>,
+    );
+    let unregister: (() => void) | undefined;
+    act(() => {
+      unregister = richDocumentSessionManager.registerRuntime(path, runtime);
+    });
+    try {
+      expect(runtime.surface).toHaveAttribute("inert");
+      act(() => useEditorStore.getState().setActiveGroupId("group-2"));
+      expect(runtime.surface).not.toHaveAttribute("inert");
+      act(() => useEditorStore.getState().setActiveGroupId("group-1"));
+      expect(runtime.surface).toHaveAttribute("inert");
+      view.rerender(
+        <RichDocumentPane groupId="group-1" tabId="tab-1" path={path} />,
+      );
+      expect(runtime.surface).not.toHaveAttribute("inert");
+    } finally {
+      act(() => unregister?.());
+    }
+  });
+
   it("moves, restores, activates, and focuses a passive pane on its first pointer-down", () => {
     render(
       <>

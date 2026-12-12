@@ -77,7 +77,7 @@ export function EditorWorkspace({
   const replacementUndoStacksRef = useRef(
     new Map<string, EditorReplacementHistory>(),
   );
-  const [isFindOpen, setIsFindOpen] = useState(false);
+  const [findRequested, setIsFindOpen] = useState(false);
   const [findFocusRequestKey, setFindFocusRequestKey] = useState(0);
   const [isReplaceOpen, setIsReplaceOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
@@ -91,6 +91,8 @@ export function EditorWorkspace({
     .panelGroups.find((group) => group.id === groupId)
     ?.tabs.find((item) => item.id === tabId);
   const tabFilePath = tab?.filePath ?? null;
+  const loading = tab?.loadStatus === "loading";
+  const isFindOpen = findRequested && tab?.loadStatus === "ready";
   const tabMode = tab?.mode ?? "rich";
   // 源码直接订阅原字符串，滚动时无需重新拼接整份文档计算签名。
   const findContent = useEditorStore((state) =>
@@ -103,9 +105,8 @@ export function EditorWorkspace({
   const tabContent = findContent ?? tab?.content ?? "";
   const tabParseErrorMessage = tab?.parseErrorMessage ?? null;
   const tabScrollTop = tab?.scrollTop ?? 0;
-  const tabResetKey = tab
-    ? (tab.pendingFilePath ?? tab.filePath ?? tab.id)
-    : null;
+  // 读取完成后再切换输入框身份，旧正文及其撤销历史不能带到新文件。
+  const tabResetKey = tab ? (tab.filePath ?? tab.id) : null;
   const tabDocumentPath = tab ? getEditorDocumentPath(tab) : null;
   const getCurrentTab = useCallback(
     () =>
@@ -439,7 +440,7 @@ export function EditorWorkspace({
     // 分栏输入合并期间，先等草稿入库。冲突会打开新标签，此时不能替换旧文件。
     if (tabMode === "source") await flushEditorChange(groupId, tabId);
     let currentTab = getCurrentTab();
-    if (!currentTab) return null;
+    if (!currentTab || currentTab.loadStatus !== "ready") return null;
     if (
       currentTab.mode === "rich" ||
       richDocumentSessionManager
@@ -454,6 +455,7 @@ export function EditorWorkspace({
     }
     if (
       !currentTab ||
+      currentTab.loadStatus !== "ready" ||
       useEditorStore
         .getState()
         .panelGroups.find((group) => group.id === groupId)?.activeTabId !==
@@ -618,7 +620,19 @@ export function EditorWorkspace({
         onSelectAllMatches={selectAllMatches}
         onUndoReplace={undoLastReplacement}
       />
-      <div className="min-h-0 flex-1 overflow-hidden">
+      {loading ? (
+        <div
+          role="status"
+          className="pointer-events-none absolute right-2 top-2 z-10 max-w-[90%] truncate rounded-md border border-[var(--border-color)] bg-[var(--bg-secondary)] px-2 py-1 text-xs text-[var(--text-secondary)] shadow-sm"
+        >
+          正在加载 {tab.pendingFilePath?.split(/[\\/]/).pop()}
+        </div>
+      ) : null}
+      <div
+        className="min-h-0 flex-1 overflow-hidden"
+        inert={loading}
+        aria-busy={loading}
+      >
         {tabMode === "source" ? (
           <div className="editor-source-pane flex h-full min-h-0 flex-col">
             {tabParseErrorMessage ? (
@@ -640,7 +654,15 @@ export function EditorWorkspace({
                 value={sourceEdit.value}
                 resetKey={tabResetKey}
                 scrollTop={tabScrollTop}
-                onChange={sourceEdit.onChange}
+                onChange={(next) => {
+                  // 文件切换后仍可能收到上一个输入框排队的事件。
+                  const current = getCurrentTab();
+                  if (
+                    current?.loadStatus === "ready" &&
+                    getEditorDocumentPath(current) === tabDocumentPath
+                  )
+                    sourceEdit.onChange(next);
+                }}
                 onScrollTopChange={(scrollTop) =>
                   setTabScrollTop(groupId, tabId, scrollTop)
                 }
@@ -652,6 +674,7 @@ export function EditorWorkspace({
             groupId={groupId}
             tabId={tabId}
             path={tabDocumentPath}
+            loading={loading}
           />
         ) : (
           <EditorStateView status="empty" />

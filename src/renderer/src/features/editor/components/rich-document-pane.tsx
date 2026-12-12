@@ -27,6 +27,7 @@ interface RichDocumentPaneProps {
   groupId: string;
   tabId: string;
   path: string;
+  loading?: boolean;
 }
 
 interface PanePathRegistration {
@@ -99,6 +100,7 @@ export function RichDocumentPane({
   groupId,
   tabId,
   path,
+  loading = false,
 }: RichDocumentPaneProps) {
   const normalizedPath = normalizeRichDocumentPath(path);
   const paneKey = toRichPaneKey(groupId, tabId);
@@ -139,6 +141,14 @@ export function RichDocumentPane({
         tabId,
   );
   const appearanceOpacity = useEditorStore((state) => state.appearance.opacity);
+
+  useLayoutEffect(() => {
+    // 实际编辑器挂在 body 上，不继承面板的 inert。共享文档换到其他分栏时立即恢复输入。
+    const surface = displayedRuntime?.surface;
+    if (!isLive || !loading || !surface) return;
+    surface.setAttribute("inert", "");
+    return () => surface.removeAttribute("inert");
+  }, [displayedRuntime, isLive, loading]);
 
   const releaseRegistration = useCallback(
     (registeredPath: string, clearClosedPaneState: boolean) => {
