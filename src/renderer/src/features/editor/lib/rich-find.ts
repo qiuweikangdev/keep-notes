@@ -5,7 +5,7 @@ import { EditorView as CodeMirrorView } from "@codemirror/view";
 import { foldedRanges } from "@codemirror/language";
 import { revealEditorCodeMatch } from "./editor-code-viewport";
 import type { RichEditor } from "./editor-types";
-import { findTextMatches, type FindTextOptions } from "./find-in-file";
+import { createTextMatcher, type FindTextOptions } from "./find-in-file";
 
 export interface RichMatch {
   from: number;
@@ -20,7 +20,9 @@ export function findRichMatches(
   options: FindTextOptions,
 ) {
   const matches: RichMatch[] = [];
-  if (!query) return matches;
+  // 每次查询只编译一次，输入未完成的正则时不遍历整篇文档。
+  const matchText = createTextMatcher(query, options);
+  if (!matchText) return matches;
   doc.descendants((block, pos) => {
     if (!block.isTextblock) return;
     const codePos = block.type.name === "codeBlock" ? pos : undefined;
@@ -28,7 +30,7 @@ export function findRichMatches(
     let start = 0;
     const flush = () => {
       if (!text) return;
-      for (const match of findTextMatches(text, query, options)) {
+      for (const match of matchText(text)) {
         matches.push({
           from: start + match.start,
           to: start + match.end,

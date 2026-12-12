@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  createTextMatcher,
   findTextMatches,
   getSteppedMatchIndex,
   replaceAllTextMatches,
@@ -8,6 +9,16 @@ import {
 } from "./find-in-file";
 
 describe("find-in-file", () => {
+  it("reuses a compiled pattern without carrying offsets into the next block", () => {
+    const match = createTextMatcher("(?:|文)", {
+      useRegex: true,
+      wholeWord: true,
+    });
+    expect(match?.("😀 文")).toEqual([{ start: 3, end: 4 }]);
+    expect(match?.("文")).toEqual([{ start: 0, end: 1 }]);
+    expect(createTextMatcher("[", { useRegex: true })).toBeNull();
+  });
+
   it("finds case-insensitive literal matches by default", () => {
     expect(findTextMatches("Note note NOTE", "note")).toEqual([
       { start: 0, end: 4 },

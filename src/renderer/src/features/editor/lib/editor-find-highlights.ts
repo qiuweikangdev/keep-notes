@@ -1,5 +1,4 @@
-import type { FindTextOptions } from "./find-in-file";
-import { findTextMatches } from "./find-in-file";
+import { createTextMatcher, type FindTextOptions } from "./find-in-file";
 
 const MATCH_HIGHLIGHT_NAME = "keep-notes-find-match";
 const ACTIVE_HIGHLIGHT_NAME = "keep-notes-find-active-match";
@@ -42,7 +41,8 @@ export function collectEditorFindRanges(
   query: string,
   options: FindTextOptions,
 ): Range[] {
-  if (!query) return [];
+  const matchText = createTextMatcher(query, options);
+  if (!matchText) return [];
 
   const ranges: Range[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
@@ -56,7 +56,7 @@ export function collectEditorFindRanges(
   while (walker.nextNode()) {
     const node = walker.currentNode;
     const text = node.nodeValue ?? "";
-    for (const match of findTextMatches(text, query, options)) {
+    for (const match of matchText(text)) {
       const range = document.createRange();
       range.setStart(node, match.start);
       range.setEnd(node, match.end);

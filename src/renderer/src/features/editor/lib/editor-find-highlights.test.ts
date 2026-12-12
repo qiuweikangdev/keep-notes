@@ -15,6 +15,17 @@ afterEach(() => {
 });
 
 describe("editor-find-highlights", () => {
+  it("skips DOM traversal while a regex is incomplete", () => {
+    const root = document.createElement("div");
+    root.innerHTML = "<p>a</p><p>b</p>";
+    const walk = vi.spyOn(document, "createTreeWalker");
+    expect(collectEditorFindRanges(root, "[", { useRegex: true })).toEqual([]);
+    expect(walk).not.toHaveBeenCalled();
+    expect(
+      collectEditorFindRanges(root, "[ab]", { useRegex: true }),
+    ).toHaveLength(2);
+  });
+
   it("collects ranges from editor text and ignores the find widget", () => {
     const root = document.createElement("div");
     root.innerHTML = `
