@@ -7,6 +7,10 @@ import {
   type ForwardedRef,
   type KeyboardEvent,
 } from "react";
+import {
+  restoreSourceLineEndings,
+  sourceToTextarea,
+} from "../lib/source-line-endings";
 
 interface MarkdownSourceEditorProps {
   fontFamily?: string;
@@ -161,6 +165,10 @@ export const MarkdownSourceEditor = forwardRef<
   ref,
 ) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const change = useCallback(
+    (next: string) => onChange(restoreSourceLineEndings(value, next)),
+    [onChange, value],
+  );
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -175,12 +183,12 @@ export const MarkdownSourceEditor = forwardRef<
         event.stopPropagation();
 
         const result = applyMarkdownHeadingShortcut(
-          value,
+          textarea.value,
           start,
           end,
           headingLevel,
         );
-        onChange(result.nextValue);
+        change(result.nextValue);
 
         requestAnimationFrame(() => {
           textarea.setSelectionRange(
@@ -194,14 +202,19 @@ export const MarkdownSourceEditor = forwardRef<
       if (event.key !== "Tab" || event.ctrlKey || event.metaKey || event.altKey)
         return;
       event.preventDefault();
-      const result = indentMarkdownSelection(value, start, end, event.shiftKey);
-      onChange(result.value);
+      const result = indentMarkdownSelection(
+        textarea.value,
+        start,
+        end,
+        event.shiftKey,
+      );
+      change(result.value);
 
       requestAnimationFrame(() => {
         textarea.setSelectionRange(result.start, result.end);
       });
     },
-    [onChange, value],
+    [change],
   );
 
   const setTextareaRef = useCallback(
@@ -235,9 +248,9 @@ export const MarkdownSourceEditor = forwardRef<
       aria-label="Markdown 源码"
       className="h-full w-full resize-none bg-transparent px-10 py-8 font-mono text-[14px] leading-7 text-[var(--text-primary)] outline-none"
       style={{ ...editorStyle, ...style }}
-      value={value}
+      value={sourceToTextarea(value)}
       spellCheck={false}
-      onChange={(event) => onChange(event.target.value)}
+      onChange={(event) => change(event.target.value)}
       onKeyDown={handleKeyDown}
       onScroll={(event) => onScrollTopChange(event.currentTarget.scrollTop)}
       ref={setTextareaRef}

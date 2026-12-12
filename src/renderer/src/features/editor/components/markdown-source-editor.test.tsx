@@ -88,6 +88,25 @@ describe("MarkdownSourceEditor", () => {
     expect(onChange).toHaveBeenCalledWith("Intro\n## Existing heading\nBody");
   });
 
+  it("keeps CRLF on typing, heading shortcuts and indentation at a line start", () => {
+    const onChange = vi.fn();
+    render(
+      <MarkdownSourceEditor
+        value={"一\r\n二\r\n三"}
+        onChange={onChange}
+        onScrollTopChange={vi.fn()}
+      />,
+    );
+    const editor = screen.getByRole<HTMLTextAreaElement>("textbox");
+    editor.setSelectionRange(2, 2);
+    fireEvent.keyDown(editor, { key: "2", metaKey: true });
+    expect(onChange).toHaveBeenLastCalledWith("一\r\n## 二\r\n三");
+    fireEvent.keyDown(editor, { key: "Tab" });
+    expect(onChange).toHaveBeenLastCalledWith("一\r\n  二\r\n三");
+    fireEvent.change(editor, { target: { value: "一\n二\n三\n四" } });
+    expect(onChange).toHaveBeenLastCalledWith("一\r\n二\r\n三\r\n四");
+  });
+
   it("applies editor typography settings", () => {
     render(
       <MarkdownSourceEditor
