@@ -46,6 +46,11 @@ export function needsRichMarkdownHTML(value: unknown): boolean {
   const styles = isRecord(value.styles) ? value.styles : {};
   const props = isRecord(value.props) ? value.props : {};
   return (
+    // 普通图片语法没有图注和展示尺寸；BlockNote 的 figure 导出也不能被源码保护逻辑重新解析。
+    (value.type === "image" &&
+      ((typeof props.caption === "string" && props.caption !== "") ||
+        (typeof props.previewWidth === "number" &&
+          Number.isFinite(props.previewWidth)))) ||
     styles.underline === true ||
     [
       styles.textColor,

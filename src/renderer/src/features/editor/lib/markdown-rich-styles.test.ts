@@ -4,6 +4,24 @@ import { editorSchema } from "./blocknote-schema";
 import { parseMarkdown, serializeMarkdown } from "./markdown";
 
 describe("rich styles in Markdown", () => {
+  it.each([{ caption: "a caption" }, { previewWidth: 250 }])(
+    "reopens an image with %j as an editable image",
+    async (props) => {
+      const editor = BlockNoteEditor.create({
+        schema: editorSchema,
+        initialContent: [
+          { type: "image", props: { name: "demo", url: "demo.png", ...props } },
+        ],
+      });
+      const saved = await serializeMarkdown(editor, editor.document);
+      const reopened = await parseMarkdown(editor, saved);
+      expect(reopened[0]).toMatchObject({
+        type: "image",
+        props: { name: "demo", url: "demo.png", ...props },
+      });
+      expect(await serializeMarkdown(editor, reopened)).toBe(saved);
+    },
+  );
   it.each(["underline", "textColor", "backgroundColor"] as const)(
     "persists %s across reopening",
     async (style) => {
