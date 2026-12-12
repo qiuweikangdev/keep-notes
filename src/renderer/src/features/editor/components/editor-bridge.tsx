@@ -3,6 +3,7 @@ import type { CloseSaveSnapshot } from "@shared/types";
 import {
   backgroundEditorSaveCoordinator,
   editorSaveCoordinator,
+  flushEditorChange,
   richDocumentSessionManager,
 } from "@/features/editor/lib/editor-runtime";
 import { getEditorDocumentPath } from "@/features/editor/lib/editor-document-path";
@@ -115,9 +116,21 @@ export function EditorBridge() {
         if (!targetTab) continue;
 
         const documentPath = getEditorDocumentPath(targetTab);
+        if (targetTab.mode === "source") {
+          // 分栏合并可能正在等待另一栏的序列化，先让待提交的源码输入进入保存队列。
+          await flushEditorChange(snapshot.groupId, snapshot.tabId);
+        }
         if (richDocumentSessionManager.getRuntime(documentPath)) {
           await richDocumentSessionManager.serializePendingChange(documentPath);
         }
+
+        // 已经发出的写盘不能撤回。排空后再决定是否需要主进程兜底，避免旧写入最后完成。
+        if (
+          snapshot.filePath &&
+          editorSaveCoordinator.hasPending(snapshot.filePath) &&
+          (await editorSaveCoordinator.flush(snapshot.filePath))
+        )
+          continue;
 
         const refreshed = selectNextDirtyEditor(useEditorStore.getState());
         if (
@@ -147,6 +160,14 @@ export function EditorBridge() {
         return;
       }
 
+      if (
+        filePath &&
+        editorSaveCoordinator.getPendingContent(filePath) === savedContent
+      ) {
+        // 自动保存失败时保留的快照已经由主进程写入，后续重试不应再次覆盖磁盘。
+        editorSaveCoordinator.cancel(filePath);
+      }
+
       // 路径回填与脏状态更新必须原子完成；写盘后又被编辑的标签继续保持待保存。
       useEditorStore.setState((state) => ({
         panelGroups: state.panelGroups.map((group) =>
@@ -156,7 +177,11 @@ export function EditorBridge() {
                 tabs: group.tabs.map((tab) => {
                   if (tab.id !== tabId) return tab;
 
-                  const isDirty = tab.content !== savedContent;
+                  const isDirty =
+                    tab.content !== savedContent ||
+                    richDocumentSessionManager
+                      .getRuntime(getEditorDocumentPath(tab))
+                      ?.hasPendingDocumentChange?.() === true;
                   return {
                     ...tab,
                     ...(filePath

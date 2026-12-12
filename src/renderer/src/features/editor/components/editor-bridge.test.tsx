@@ -1,4 +1,5 @@
 import { act, cleanup, render } from "@testing-library/react";
+import type { CloseSaveSnapshot } from "@shared/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   backgroundEditorSaveCoordinator,
@@ -10,6 +11,15 @@ import { useEditorStore } from "@/store/editor.store";
 import { EditorBridge } from "./editor-bridge";
 
 const updateDirtyState = vi.fn();
+const bridge = window as unknown as {
+  __getNextDirtyEditor: () => Promise<CloseSaveSnapshot | null>;
+  __onCloseSaveSuccess: (
+    groupId: string,
+    tabId: string,
+    filePath: string,
+    content: string,
+  ) => void;
+};
 
 function seedBackgroundDraft(): void {
   const baseGroup = useEditorStore.getState().panelGroups[0];
@@ -18,6 +28,8 @@ function seedBackgroundDraft(): void {
     id: "tab-clean",
     filePath: "/notes/clean.md",
     content: "clean",
+    isDirty: false,
+    saveStatus: "clean" as const,
   };
   const draftTab = {
     ...baseGroup.tabs[0],
@@ -171,6 +183,78 @@ describe("EditorBridge close protection", () => {
       },
     );
     releaseRuntime();
+  });
+
+  it("waits for older writes and drains the newest version before allowing close", async () => {
+    const path = "/notes/slow.md";
+    useEditorStore.getState().setTabFilePath("group-1", "tab-draft", path);
+    let finishFirst!: () => void;
+    const delayedWrite = new Promise<void>((resolve) => {
+      finishFirst = resolve;
+    });
+    const writes: string[] = [];
+    Object.assign(window.electronAPI, {
+      writeFile: async (_path: string, content: string) => {
+        if (content === "first") await delayedWrite;
+        writes.push(content);
+      },
+    });
+    editorSaveCoordinator.schedule(path, "first");
+    const writing = editorSaveCoordinator.flush(path);
+    useEditorStore.getState().setTabContent("group-1", "tab-draft", "latest");
+    editorSaveCoordinator.schedule(path, "latest");
+    render(<EditorBridge />);
+
+    const close = bridge.__getNextDirtyEditor();
+    expect(updateDirtyState).toHaveBeenLastCalledWith(true);
+    finishFirst();
+    await writing;
+    await expect(close).resolves.toBeNull();
+    expect(writes).toEqual(["first", "latest"]);
+    expect(updateDirtyState).toHaveBeenLastCalledWith(false);
+    expect(editorSaveCoordinator.hasPending(path)).toBe(false);
+  });
+
+  it("keeps a failed write for direct close saving until its exact snapshot is acknowledged", async () => {
+    const path = "/notes/retry.md";
+    useEditorStore.getState().setTabFilePath("group-1", "tab-draft", path);
+    Object.assign(window.electronAPI, {
+      writeFile: vi.fn().mockRejectedValue(new Error("failed")),
+    });
+    editorSaveCoordinator.schedule(path, "draft");
+    render(<EditorBridge />);
+    await expect(bridge.__getNextDirtyEditor()).resolves.toMatchObject({
+      filePath: path,
+      content: "draft",
+    });
+    expect(editorSaveCoordinator.hasPending(path)).toBe(true);
+    bridge.__onCloseSaveSuccess("group-1", "tab-draft", path, "draft");
+    expect(editorSaveCoordinator.hasPending(path)).toBe(false);
+    expect(updateDirtyState).toHaveBeenLastCalledWith(false);
+  });
+
+  it("does not clear newer live edits while confirming an older close snapshot", () => {
+    const path = "/notes/current.md";
+    useEditorStore.getState().setTabFilePath("group-1", "tab-draft", path);
+    useEditorStore.getState().setTabDirty("group-1", "tab-draft", true);
+    const release = richDocumentSessionManager.registerRuntime(path, {
+      path,
+      surface: document.createElement("div"),
+      hasPendingDocumentChange: () => true,
+      serializePendingChange: vi.fn(async () => undefined),
+      cancelPendingWork: vi.fn(),
+      destroy: vi.fn(),
+      isDirty: () => true,
+      isSaving: () => false,
+      isReloading: () => false,
+    });
+    try {
+      render(<EditorBridge />);
+      bridge.__onCloseSaveSuccess("group-1", "tab-draft", path, "draft");
+      expect(updateDirtyState).toHaveBeenLastCalledWith(true);
+    } finally {
+      release();
+    }
   });
 
   it("keeps close protection active while a reused large document saves in background", async () => {
