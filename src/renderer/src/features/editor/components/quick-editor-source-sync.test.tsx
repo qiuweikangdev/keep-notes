@@ -154,6 +154,17 @@ it("keeps the floating source caret at the edited line with find open", async ()
   expect([source.selectionStart, source.selectionEnd]).toEqual([2, 2]);
 });
 
+it("keeps find focused when the mode switch's delayed focus runs", async () => {
+  const { input } = await renderSource();
+  fireEvent.keyDown(input, { key: "f", metaKey: true });
+  const search = screen.getByPlaceholderText("查找");
+  await act(
+    () =>
+      new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+  );
+  expect(search).toHaveFocus();
+});
+
 it("finds and replaces the current source content", async () => {
   const { input, sync, source } = await renderSource();
   fireEvent.change(input, { target: { value: "Alpha Beta Alpha" } });
