@@ -122,6 +122,32 @@ function findSerializedCodeLines(block: HTMLElement) {
   );
 }
 
+export function markPreviewCodeLines(block: HTMLElement, clone: HTMLElement) {
+  // 可见 DOM 行可能跳过折叠区或虚拟滚动区，只在生成预览时记录原文行号。
+  const editors = block.querySelectorAll<HTMLElement>(".cm-editor");
+  if (!editors.length) return;
+  const copies = clone.querySelectorAll<HTMLElement>(".cm-editor");
+  editors.forEach((element, index) => {
+    const view = CodeMirrorView.findFromDOM(element);
+    const copy = copies[index];
+    if (!view || !copy) return;
+    const lines = findSerializedCodeLines(copy);
+    findSerializedCodeLines(element).forEach((line, i) => {
+      const target = lines[i];
+      if (!target) return;
+      const position = view.posAtDOM(line, 0);
+      target.dataset.editorCodeLine = String(
+        view.state.doc.lineAt(position).number,
+      );
+      if (line.querySelector(".cm-foldPlaceholder")) {
+        target.dataset.editorCodeEndLine = String(
+          view.state.doc.lineAt(view.lineBlockAt(position).to).number,
+        );
+      }
+    });
+  });
+}
+
 function readSerializedCodeAnchor(
   block: HTMLElement,
   point: EditorCodeViewportPoint,
@@ -134,7 +160,10 @@ function readSerializedCodeAnchor(
   const lineIndex = findSerializedCodeLines(block).indexOf(hit);
   return lineIndex < 0
     ? null
-    : { line: lineIndex + 1, top: hit.getBoundingClientRect().top };
+    : {
+        line: Number(hit.dataset.editorCodeLine) || lineIndex + 1,
+        top: hit.getBoundingClientRect().top,
+      };
 }
 
 function getLineStartOffset(text: string, lineNumber: number) {
@@ -250,9 +279,12 @@ export function createEditorCodeLineTarget(
     };
   }
 
-  const serializedLine = findSerializedCodeLines(block).at(
-    Math.max(1, Math.trunc(lineNumber)) - 1,
-  );
+  const targetLine = Math.trunc(lineNumber);
+  const serializedLine = findSerializedCodeLines(block).find((line, index) => {
+    const start = Number(line.dataset.editorCodeLine) || index + 1;
+    const end = Number(line.dataset.editorCodeEndLine) || start;
+    return start <= targetLine && end >= targetLine;
+  });
   if (serializedLine) return serializedLine;
 
   const code = findPlainCodeElement(block);

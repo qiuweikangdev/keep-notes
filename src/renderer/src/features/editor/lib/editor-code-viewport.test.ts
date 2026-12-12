@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   createEditorCodeLineTarget,
+  markPreviewCodeLines,
   readEditorCodeViewportAnchor,
   revealEditorCodeMatch,
 } from "./editor-code-viewport";
@@ -88,6 +89,42 @@ describe("editor code viewport", () => {
     expect(view.state.selection.eq(selection)).toBe(true);
     expect(document.activeElement).toBe(input);
     expect(revealEditorCodeMatch(block, 0, doc.length + 1)).toBe(false);
+    view.destroy();
+  });
+
+  it("maps lines in a cloned CodeMirror preview across a fold", () => {
+    const block = document.createElement("div");
+    document.body.append(block);
+    const view = new EditorView({
+      parent: block,
+      doc: "if (ok) {\n  yes()\n}\nnext()\nafter()\nlast()",
+      extensions: [codeFolding()],
+    });
+    view.dispatch({
+      effects: foldEffect.of({
+        from: view.state.doc.line(1).to,
+        to: view.state.doc.line(3).to,
+      }),
+    });
+    const clone = block.cloneNode(true) as HTMLElement;
+    markPreviewCodeLines(block, clone);
+    const lines = clone.querySelectorAll<HTMLElement>(".cm-line");
+    expect(lines[1].textContent).toBe("next()");
+    Object.defineProperty(document, "elementFromPoint", {
+      configurable: true,
+      value: () => lines[1],
+    });
+    expect(
+      readEditorCodeViewportAnchor(
+        clone,
+        { getBoundingClientRect: () => ({ top: 0 }) },
+        { x: 10, y: 10 },
+      ).topCodeLine,
+    ).toBe(4);
+    expect(createEditorCodeLineTarget(clone, 4)).toBe(lines[1]);
+    expect(createEditorCodeLineTarget(clone, 2)).toBe(lines[0]);
+    expect(createEditorCodeLineTarget(clone, 6)).toBe(lines[3]);
+    expect(block.querySelector("[data-editor-code-line]")).toBeNull();
     view.destroy();
   });
 

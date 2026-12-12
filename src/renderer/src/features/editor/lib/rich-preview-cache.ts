@@ -11,6 +11,7 @@ import type {
 import type { Transaction } from "@tiptap/pm/state";
 
 import { collectChangedTopLevelBlocks } from "./editor-transaction-blocks";
+import { markPreviewCodeLines } from "./editor-code-viewport";
 import { measureEditorOperation } from "./editor-performance";
 
 export interface RichPreviewBlockSnapshot {
@@ -73,6 +74,7 @@ function isVisibleInSurface(block: HTMLElement, surfaceRect: DOMRect): boolean {
 
 function clonePreviewBlock(block: HTMLElement): HTMLElement {
   const clone = block.cloneNode(true) as HTMLElement;
+  markPreviewCodeLines(block, clone);
   // BlockNote 的 data-prev-* 只用于实时层的块类型/层级过渡动画；复制到只读预览后会让标题、列表命中过渡态选择器，导致激活标签后字号和序号错乱。
   for (const element of [clone, ...clone.querySelectorAll<HTMLElement>("*")]) {
     for (const attribute of Array.from(element.attributes)) {
