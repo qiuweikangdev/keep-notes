@@ -312,6 +312,11 @@ export function FindWidget({
             </IconButton>
             <IconButton
               label="全选匹配"
+              title={
+                !canSelectAllMatches && matchCount > 1
+                  ? "无法选中多个分散的区域，可使用替换全部匹配"
+                  : undefined
+              }
               disabled={!canSelectAllMatches || matchCount === 0}
               onClick={onSelectAllMatches}
             >

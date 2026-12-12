@@ -189,6 +189,26 @@ describe("EditorWorkspace split rich editor mount", () => {
     expect([source.selectionStart, source.selectionEnd]).toEqual([2, 2]);
   });
 
+  it("never selects the text between separate matches", async () => {
+    const state = useEditorStore.getState();
+    state.setTabMode("group-1", "tab-1", "source");
+    state.setTabContent("group-1", "tab-1", "a protected a");
+    render(<EditorWorkspace groupId="group-1" tabId="tab-1" />);
+    act(() => editorFindController.open("group-1", "tab-1"));
+    const input = screen.getByPlaceholderText("查找");
+    fireEvent.change(input, { target: { value: "a" } });
+    const button = screen.getByRole("button", { name: "全选匹配" });
+    expect(button).toBeDisabled();
+    fireEvent.change(input, { target: { value: "protected" } });
+    fireEvent.click(button);
+    const source = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Markdown 源码",
+    });
+    expect(source.value.slice(source.selectionStart, source.selectionEnd)).toBe(
+      "protected",
+    );
+  });
+
   it("opens source mode without rewriting trailing blank lines", () => {
     const source = `# Original${"\n".repeat(6)}`;
     useEditorStore.setState((state) => ({

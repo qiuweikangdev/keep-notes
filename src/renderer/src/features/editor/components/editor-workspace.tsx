@@ -475,14 +475,26 @@ export function EditorWorkspace({
     applyFindReplacement(previousContent, false);
   }, [applyFindReplacement, getCurrentReplacementTab, groupId, tabId]);
 
+  // textarea 和 Chromium Selection 仅支持一个连续选区，禁止把中间正文纳入替换。
+  const canSelectAllMatches =
+    matchCount === 1 ||
+    (tabMode === "source" &&
+      matchCount > 1 &&
+      rawMatches.every(
+        (match, index) =>
+          index === 0 || rawMatches[index - 1].end === match.start,
+      ));
   const selectAllMatches = useCallback(() => {
-    if (!findQuery || matchCount === 0) return;
+    if (!findQuery || !canSelectAllMatches) return;
     if (tabMode === "source") {
       const textarea = sourceEditorRef.current;
       const firstMatch = rawMatches[0];
       const lastMatch = rawMatches[rawMatches.length - 1];
       textarea?.focus();
-      textarea?.setSelectionRange(firstMatch.start, lastMatch.end);
+      textarea?.setSelectionRange(
+        sourceToTextarea(tabContent.slice(0, firstMatch.start)).length,
+        sourceToTextarea(tabContent.slice(0, lastMatch.end)).length,
+      );
       return;
     }
 
@@ -496,8 +508,9 @@ export function EditorWorkspace({
   }, [
     findOptions,
     findQuery,
-    matchCount,
+    canSelectAllMatches,
     rawMatches,
+    tabContent,
     tabDocumentPath,
     tabMode,
   ]);
@@ -546,6 +559,7 @@ export function EditorWorkspace({
         onOptionsChange={setFindOptions}
         onReplaceCurrent={replaceCurrentMatch}
         onReplaceAll={replaceAllMatches}
+        canSelectAllMatches={canSelectAllMatches}
         onSelectAllMatches={selectAllMatches}
         onUndoReplace={undoLastReplacement}
       />
