@@ -147,6 +147,15 @@ describe("EditorWorkspace split rich editor mount", () => {
     expect(useEditorStore.getState().activeGroupId).toBe("group-2");
   });
 
+  it("leaves activation of inactive rich previews to their own scrollbar handler", () => {
+    render(<EditorWorkspace groupId="group-2" tabId="tab-2" />);
+    const preview = screen.getByTestId("rich-document-pane");
+    preview.className = "rich-virtual-preview";
+    fireEvent.pointerDown(preview);
+    fireEvent.focus(preview);
+    expect(useEditorStore.getState().activeGroupId).toBe("group-1");
+  });
+
   it("restores each source tab's scroll position without replaying scroll events", () => {
     const state = useEditorStore.getState();
     state.setTabMode("group-1", "tab-1", "source");

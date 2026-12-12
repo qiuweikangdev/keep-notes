@@ -384,10 +384,19 @@ export function EditorWorkspace({
   }, []);
 
   // 源码正文和通过 portal 挂载的查找框都应把快捷键路由到所在分栏。
-  const activateGroup = useCallback(() => {
-    const state = useEditorStore.getState();
-    if (state.activeGroupId !== groupId) state.setActiveGroupId(groupId);
-  }, [groupId]);
+  const activateGroup = useCallback(
+    ({ target }: { target: EventTarget }) => {
+      // 非活动预览的滚动条由预览自行处理，提前激活会卸载正在拖动的滚动表面。
+      if (
+        !(target instanceof Element) ||
+        !target.closest(".editor-source-pane, [data-editor-find-ignore]")
+      )
+        return;
+      const state = useEditorStore.getState();
+      if (state.activeGroupId !== groupId) state.setActiveGroupId(groupId);
+    },
+    [groupId],
+  );
 
   const handleKeyDownCapture = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
