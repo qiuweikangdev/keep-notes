@@ -266,6 +266,30 @@ it("首次打开失败时保留可重试的原路径，不把它当作已打开�
   expect(getState().panelGroups[0].tabs).toHaveLength(1);
 });
 
+it("富文本前方插入内容时跟随移动已定位的源码选区", async () => {
+  await mountEditor(true);
+  const runtime = richDocumentSessionManager.getRuntime(
+    path,
+  ) as RichBlockNoteRuntime;
+  fireEvent.keyDown(runtime.surface.querySelector(".editor-rich-scroll")!, {
+    key: "A",
+  });
+  act(() => {
+    runtime.editor.updateBlock(runtime.editor.document[0], {
+      content: "A" + initial,
+    });
+  });
+  await tick(100);
+  const input = source();
+  act(() => {
+    input.focus();
+    input.setSelectionRange(100, 102);
+  });
+  await tick(2500);
+  expect(input.value).toBe("A" + initial);
+  expect([input.selectionStart, input.selectionEnd]).toEqual([101, 103]);
+});
+
 it.each([300, 1000])(
   "左侧富文本输入后 %i ms 在右侧源码编辑另一处，两处改动都应保留",
   async (delay) => {

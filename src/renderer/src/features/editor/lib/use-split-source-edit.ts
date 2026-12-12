@@ -1,7 +1,8 @@
-import { useRef, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { showAppToast } from "@/lib/app-toast";
 import { useEditorStore } from "@/store/editor.store";
 import { getEditorDocumentPath } from "./editor-document-path";
+import { sourceToTextarea } from "./source-line-endings";
 import {
   registerEditorChangeFlusher,
   richDocumentSessionManager,
@@ -22,6 +23,16 @@ function changedRange(base: string, next: string) {
     nextEnd--;
   }
   return { start, end, text: next.slice(start, nextEnd) };
+}
+
+function syncFocusedSource(
+  input: HTMLTextAreaElement,
+  previous: string,
+  next: string,
+) {
+  if (input.value !== sourceToTextarea(previous)) return;
+  const range = changedRange(input.value, sourceToTextarea(next));
+  input.setRangeText(range.text, range.start, range.end, "preserve");
 }
 
 export function mergeSplitSourceEdit(
@@ -69,6 +80,30 @@ export function useSplitSourceEdit(
 ) {
   const pending = useRef<SourceDraft | null>(null);
   const [draft, setDraft] = useState<SourceDraft | null>(null);
+
+  useLayoutEffect(() => {
+    if (!path) return;
+    // 光标进入源码后、第一次输入前，另一栏可能刚好完成序列化。
+    // 在 React 写回受控 value 前局部合入，保留与原文字对应的选区。
+    return useEditorStore.subscribe((state, previous) => {
+      const input = textarea.current;
+      if (!input || pending.current || document.activeElement !== input) return;
+      const tab = state.panelGroups
+        .find((g) => g.id === groupId)
+        ?.tabs.find((t) => t.id === tabId);
+      if (tab?.mode !== "source" || getEditorDocumentPath(tab) !== path) return;
+      const before = previous.panelGroups
+        .find((g) => g.id === groupId)
+        ?.tabs.find((t) => t.id === tabId);
+      if (
+        before &&
+        before.content !== tab.content &&
+        getEditorDocumentPath(before) === path
+      ) {
+        syncFocusedSource(input, before.content, tab.content);
+      }
+    });
+  }, [groupId, tabId, path, textarea]);
 
   function change(next: string) {
     if (!path) return;
@@ -133,13 +168,8 @@ export function useSplitSourceEdit(
       }
       // 只替换从富文本合入的范围，避免受控 textarea 重写整篇后光标跳到末尾。
       const input = textarea.current;
-      if (
-        input &&
-        document.activeElement === input &&
-        input.value === edit.value.replace(/\r\n?/g, "\n")
-      ) {
-        const range = changedRange(input.value, merged.replace(/\r\n?/g, "\n"));
-        input.setRangeText(range.text, range.start, range.end, "preserve");
+      if (input && document.activeElement === input) {
+        syncFocusedSource(input, edit.value, merged);
       }
       commit(merged);
     };

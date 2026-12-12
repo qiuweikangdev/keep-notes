@@ -362,7 +362,7 @@ export function EditorWorkspace({
   const sourceEdit = useSplitSourceEdit(
     groupId,
     tabId,
-    tabDocumentPath,
+    tabMode === "source" ? tabDocumentPath : null,
     tabContent,
     sourceEditorRef,
     handleSourceChange,
