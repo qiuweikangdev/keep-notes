@@ -6,6 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -14,7 +15,66 @@ import {
   MarkdownSourceEditor,
 } from "./markdown-source-editor";
 
+function ControlledSource({ initial }: { initial: string }) {
+  const [value, setValue] = useState(initial);
+  return (
+    <MarkdownSourceEditor
+      value={value}
+      onChange={setValue}
+      onScrollTopChange={() => {}}
+    />
+  );
+}
+
 describe("MarkdownSourceEditor", () => {
+  it("keeps rapid Tab and heading edits at the intended caret before the next frame", () => {
+    render(<ControlledSource initial={"ab\r\nlast"} />);
+    const textarea = screen.getByRole<HTMLTextAreaElement>("textbox");
+    textarea.focus();
+    textarea.setSelectionRange(1, 1);
+    fireEvent.keyDown(textarea, { key: "Tab" });
+    expect(textarea.selectionStart).toBe(3);
+    fireEvent.keyDown(textarea, { key: "2", metaKey: true });
+    expect(textarea.value).toBe("## a  b\nlast");
+    expect(textarea.selectionStart).toBe(6);
+    fireEvent.keyDown(textarea, { key: "Tab" });
+    expect(textarea.value).toBe("## a    b\nlast");
+  });
+
+  it("preserves the active end of a backward selection across indent and outdent", () => {
+    render(<ControlledSource initial={"a\nb\nc"} />);
+    const textarea = screen.getByRole<HTMLTextAreaElement>("textbox");
+    textarea.focus();
+    textarea.setSelectionRange(0, 3, "backward");
+    fireEvent.keyDown(textarea, { key: "Tab" });
+    expect([
+      textarea.selectionStart,
+      textarea.selectionEnd,
+      textarea.selectionDirection,
+    ]).toEqual([2, 7, "backward"]);
+    fireEvent.keyDown(textarea, { key: "Tab", shiftKey: true });
+    expect([
+      textarea.selectionStart,
+      textarea.selectionEnd,
+      textarea.selectionDirection,
+    ]).toEqual([0, 3, "backward"]);
+    expect(textarea.value).toBe("a\nb\nc");
+  });
+
+  it("does not mark the file as changed for no-op shortcuts", () => {
+    const onChange = vi.fn();
+    render(
+      <MarkdownSourceEditor
+        value="## Title"
+        onChange={onChange}
+        onScrollTopChange={vi.fn()}
+      />,
+    );
+    const textarea = screen.getByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.keyDown(textarea, { key: "Tab", shiftKey: true });
+    fireEvent.keyDown(textarea, { key: "2", metaKey: true });
+    expect(onChange).not.toHaveBeenCalled();
+  });
   it("maps line starts including an empty first line in raw source", () => {
     expect(applyMarkdownHeadingShortcut("\nX", 0, 0, 2).nextValue).toBe(
       "## \nX",

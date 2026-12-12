@@ -1,6 +1,7 @@
 import {
   forwardRef,
   useCallback,
+  useLayoutEffect,
   useRef,
   type CSSProperties,
   type ForwardedRef,
@@ -176,6 +177,25 @@ export const MarkdownSourceEditor = forwardRef<
   ref,
 ) {
   const initialScroll = useRef({ resetKey, scrollTop });
+  const pendingSelection = useRef<{
+    textarea: HTMLTextAreaElement;
+    value: string;
+    start: number;
+    end: number;
+    direction: HTMLTextAreaElement["selectionDirection"];
+  } | null>(null);
+  useLayoutEffect(() => {
+    const pending = pendingSelection.current;
+    pendingSelection.current = null;
+    if (!pending || pending.value !== value || !pending.textarea.isConnected)
+      return;
+    // 受控值提交后、下一次键盘或鼠标事件之前定位，避免下一帧覆盖用户后续操作。
+    pending.textarea.setSelectionRange(
+      pending.start,
+      pending.end,
+      pending.direction,
+    );
+  }, [value, resetKey]);
   const change = useCallback(
     (next: string) => onChange(restoreSourceLineEndings(value, next)),
     [onChange, value],
@@ -187,6 +207,21 @@ export const MarkdownSourceEditor = forwardRef<
       const textarea = event.currentTarget;
       const start = textarea.selectionStart;
       const end = textarea.selectionEnd;
+      const applyEdit = (next: string, from: number, to: number) => {
+        const direction = textarea.selectionDirection;
+        if (next === value) {
+          textarea.setSelectionRange(from, to, direction);
+          return;
+        }
+        pendingSelection.current = {
+          textarea,
+          value: next,
+          start: from,
+          end: to,
+          direction,
+        };
+        onChange(next);
+      };
 
       const headingLevel = getHeadingShortcutLevel(event);
       if (headingLevel !== null) {
@@ -199,14 +234,11 @@ export const MarkdownSourceEditor = forwardRef<
           end,
           headingLevel,
         );
-        onChange(result.nextValue);
-
-        requestAnimationFrame(() => {
-          textarea.setSelectionRange(
-            result.nextSelectionStart,
-            result.nextSelectionEnd,
-          );
-        });
+        applyEdit(
+          result.nextValue,
+          result.nextSelectionStart,
+          result.nextSelectionEnd,
+        );
         return;
       }
 
@@ -214,11 +246,7 @@ export const MarkdownSourceEditor = forwardRef<
         return;
       event.preventDefault();
       const result = indentMarkdownSelection(value, start, end, event.shiftKey);
-      onChange(result.value);
-
-      requestAnimationFrame(() => {
-        textarea.setSelectionRange(result.start, result.end);
-      });
+      applyEdit(result.value, result.start, result.end);
     },
     [onChange, value],
   );
