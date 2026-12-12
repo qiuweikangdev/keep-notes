@@ -129,6 +129,15 @@ it("preserves an unparsed initial draft for editing, closing and retry", async (
   const input = await screen.findByRole("textbox", { name: "Markdown 源码" });
   expect(input).toHaveValue(raw);
   expect(screen.getByRole("alert")).toHaveTextContent("富文本加载失败");
+  expect(screen.getByRole("alert")).toHaveClass("flex-wrap");
+  expect(screen.getByRole("alert").parentElement).toHaveClass(
+    "max-h-[35%]",
+    "overflow-y-auto",
+  );
+  expect(screen.getByText(/富文本加载失败/)).toHaveClass(
+    "select-text",
+    "[overflow-wrap:anywhere]",
+  );
   expect(updateDirtyState).toHaveBeenLastCalledWith(true);
   expect(await bridge.__getNextDirtyEditor()).toMatchObject({
     content: raw,

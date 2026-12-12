@@ -1526,39 +1526,42 @@ export function QuickEditorWindow() {
           )}
         </div>
       </header>
-      {saveError ? (
-        <div
-          role="alert"
-          className="flex flex-shrink-0 items-center gap-2 px-3 py-2 text-xs text-[var(--text-primary)] bg-[var(--bg-secondary)]"
-        >
-          <span className="min-w-0 flex-1 break-words">
-            保存失败，内容仍保留在窗口中。{saveError}
-          </span>
-          <button
-            type="button"
-            className="rounded px-2 py-1 focus-visible:outline focus-visible:outline-2"
-            onClick={() => void handleSave()}
-          >
-            重试保存
-          </button>
-        </div>
-      ) : null}
-
-      {richLoadFailed && !editorIsHidden ? (
-        <div
-          role="alert"
-          className="flex shrink-0 items-center gap-2 bg-[var(--bg-secondary)] px-3 py-2 text-xs text-[var(--text-primary)]"
-        >
-          <span className="min-w-0 flex-1 break-words">
-            富文本加载失败，已保留 Markdown 源码。
-          </span>
-          <button
-            type="button"
-            className="shrink-0 rounded px-2 py-1 hover:bg-[var(--hover-bg)] focus-visible:outline focus-visible:outline-2"
-            onClick={() => void handleToggleEditorMode()}
-          >
-            重试富文本
-          </button>
+      {(saveError || richLoadFailed) && !editorIsHidden ? (
+        <div className="max-h-[35%] shrink-0 overflow-y-auto overscroll-contain bg-[var(--bg-secondary)] text-xs text-[var(--text-primary)]">
+          {saveError ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-2 px-2 py-1"
+            >
+              <span className="min-w-0 flex-[1_1_10rem] select-text [overflow-wrap:anywhere]">
+                保存失败，内容仍保留在窗口中。{saveError}
+              </span>
+              <button
+                type="button"
+                className="max-w-full rounded px-2 py-1 hover:bg-[var(--hover-bg)] focus-visible:outline focus-visible:outline-2"
+                onClick={() => void handleSave()}
+              >
+                重试保存
+              </button>
+            </div>
+          ) : null}
+          {richLoadFailed ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-2 px-2 py-1"
+            >
+              <span className="min-w-0 flex-[1_1_10rem] select-text [overflow-wrap:anywhere]">
+                富文本加载失败，已保留 Markdown 源码。
+              </span>
+              <button
+                type="button"
+                className="max-w-full rounded px-2 py-1 hover:bg-[var(--hover-bg)] focus-visible:outline focus-visible:outline-2"
+                onClick={() => void handleToggleEditorMode()}
+              >
+                重试富文本
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
