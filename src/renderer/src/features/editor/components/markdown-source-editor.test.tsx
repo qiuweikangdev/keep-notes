@@ -27,6 +27,25 @@ function ControlledSource({ initial }: { initial: string }) {
 }
 
 describe("MarkdownSourceEditor", () => {
+  it("leaves candidate keys to the IME throughout a composition session", () => {
+    render(<ControlledSource initial="输入" />);
+    const textarea = screen.getByRole<HTMLTextAreaElement>("textbox");
+    textarea.focus();
+    textarea.setSelectionRange(0, 0);
+    fireEvent.compositionStart(textarea);
+    expect(fireEvent.keyDown(textarea, { key: "Tab" })).toBe(true);
+    expect(fireEvent.keyDown(textarea, { key: "2", ctrlKey: true })).toBe(true);
+    fireEvent.compositionEnd(textarea, { data: "字" });
+    expect(fireEvent.keyDown(textarea, { key: "Tab", keyCode: 229 })).toBe(
+      true,
+    );
+    expect(fireEvent.keyDown(textarea, { key: "Tab", isComposing: true })).toBe(
+      true,
+    );
+    expect(textarea).toHaveValue("输入");
+    fireEvent.keyDown(textarea, { key: "Tab" });
+    expect(textarea).toHaveValue("  输入");
+  });
   it("lets Escape then Tab move focus once in either direction", async () => {
     const user = userEvent.setup();
     render(

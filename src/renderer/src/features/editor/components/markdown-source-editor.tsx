@@ -207,6 +207,7 @@ export const MarkdownSourceEditor = forwardRef<
 ) {
   const initialScroll = useRef({ resetKey, scrollTop });
   const releaseTab = useRef(false);
+  const composing = useRef(false);
   const pendingSelection = useRef<{
     textarea: HTMLTextAreaElement;
     value: string;
@@ -233,7 +234,13 @@ export const MarkdownSourceEditor = forwardRef<
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
-      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+      // 部分输入法的候选键事件不带 isComposing，组合期内保留输入法的 Tab 和数字选词。
+      if (
+        composing.current ||
+        event.nativeEvent.isComposing ||
+        event.keyCode === 229
+      )
+        return;
       // 保持 Tab 缩进习惯，同时提供一次性的原生键盘焦点导航出口。
       if (event.key === "Escape") {
         releaseTab.current = true;
@@ -297,6 +304,8 @@ export const MarkdownSourceEditor = forwardRef<
       if (!element) return;
       // 同一标签改开其他文件时丢弃旧位置。切回已读标签则在挂载时恢复一次。
       if (initialScroll.current.resetKey !== resetKey) {
+        composing.current = false;
+        releaseTab.current = false;
         initialScroll.current = { resetKey, scrollTop: 0 };
       }
       element.scrollTop = initialScroll.current.scrollTop;
@@ -321,7 +330,15 @@ export const MarkdownSourceEditor = forwardRef<
       spellCheck={false}
       onChange={(event) => change(event.target.value)}
       onKeyDown={handleKeyDown}
+      onCompositionStart={() => {
+        composing.current = true;
+        releaseTab.current = false;
+      }}
+      onCompositionEnd={() => {
+        composing.current = false;
+      }}
       onBlur={() => {
+        composing.current = false;
         releaseTab.current = false;
       }}
       onPointerDown={() => {
