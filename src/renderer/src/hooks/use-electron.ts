@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { showAppToast } from "@/lib/app-toast";
 import { isImageFile } from "@shared/image-file";
 import { useImagePreviewStore } from "@/features/image-preview/store/image-preview.store";
 import { CodeResult } from "@/types";
@@ -481,6 +482,39 @@ export function useElectron() {
             groupId: targetGroup.id,
             tabId,
             path: filePath,
+            canRefreshCachedContent: (cached, fresh) => {
+              const store = useEditorStore.getState();
+              const group = store.panelGroups.find(
+                (item) => item.id === targetGroup!.id,
+              );
+              const current = group?.tabs.find((item) => item.id === tabId);
+              if (
+                !group ||
+                !current ||
+                current.filePath !== filePath ||
+                current.pendingFilePath
+              )
+                return false;
+              if (!current.isDirty && current.content === cached) return true;
+              // 保留用户正在编辑的标签。若磁盘也有新内容，则在后台另存一份可恢复的源码草稿。
+              if (
+                fresh !== cached &&
+                fresh !== current.content &&
+                fresh.trim().length > 0
+              ) {
+                const draftId = store.addTab(group.id);
+                store.setTabMode(group.id, draftId, "source");
+                store.setTabTemporaryTitle(group.id, draftId, "磁盘版本");
+                store.setTabContent(group.id, draftId, fresh);
+                store.setActiveTab(group.id, group.activeTabId);
+                store.setActiveGroupId(store.activeGroupId);
+                showAppToast(
+                  "读取期间文件有变化，已保留当前编辑，并将磁盘版本放入新标签。",
+                  "info",
+                );
+              }
+              return false;
+            },
             onSuccess: (content) => {
               useEditorStore
                 .getState()

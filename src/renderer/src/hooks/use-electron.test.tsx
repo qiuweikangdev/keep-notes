@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CodeResult, type WorkspaceChangeBatch } from "@shared/types";
 import {
   backgroundEditorSaveCoordinator,
+  editorCache,
   editorSaveCoordinator,
   registerEditorChangeFlusher,
   richDocumentSessionManager,
@@ -520,6 +521,46 @@ describe("useElectron file reuse", () => {
       unregisterFlusher();
       editorSaveCoordinator.cancel(previousPath);
     }
+  });
+
+  it("keeps local edits and a recoverable copy of divergent disk content after a cache hit", async () => {
+    const path = "cache-test.md";
+    setupOpenFileTab("first.md", "first", "source");
+    const read = createDeferred<string>();
+    editorCache.setContent(path, "cached");
+    readFile.mockReturnValueOnce(read.promise);
+    const { result } = renderHook(() => useElectron());
+    let loading: Promise<void>;
+    await act(async () => {
+      loading = result.current.openFile(path);
+    });
+    const group = useEditorStore.getState().panelGroups[0];
+    expect(group.tabs[0].content).toBe("cached");
+    act(() => {
+      useEditorStore
+        .getState()
+        .setTabContent(group.id, group.activeTabId, "cached+edited");
+      editorSaveCoordinator.schedule(path, "cached+edited");
+    });
+    await act(async () => {
+      read.resolve("external");
+      await loading;
+    });
+    const current = useEditorStore.getState().panelGroups[0];
+    expect(current.activeTabId).toBe(group.activeTabId);
+    expect(current.tabs[0]).toMatchObject({
+      content: "cached+edited",
+      isDirty: true,
+    });
+    expect(current.tabs[1]).toMatchObject({
+      content: "external",
+      mode: "source",
+      filePath: null,
+      isDirty: true,
+    });
+    expect(editorSaveCoordinator.getPendingContent(path)).toBe("cached+edited");
+    editorSaveCoordinator.cancel(path);
+    editorCache.delete(path);
   });
 
   it("keeps a failed source write attached to the old tab until retry succeeds", async () => {

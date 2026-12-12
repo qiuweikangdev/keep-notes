@@ -48,6 +48,7 @@ interface FileOpenRequest {
   tabId: string;
   path: string;
   onSuccess: (content: string) => void;
+  canRefreshCachedContent?: (cached: string, fresh: string) => boolean;
   onError?: (error: Error) => void;
 }
 
@@ -71,6 +72,12 @@ export function createFileOpenController(options: FileOpenControllerOptions) {
           return;
         }
 
+        // 缓存命中后标签已经可编辑，读请求仍有效不代表缓存版本仍是最新版本。
+        if (
+          cached != null &&
+          request.canRefreshCachedContent?.(cached, content) === false
+        )
+          return;
         options.cache?.setContent(request.path, content);
         if (content !== cached) {
           request.onSuccess(content);
