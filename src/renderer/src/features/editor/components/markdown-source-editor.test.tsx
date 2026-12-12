@@ -9,11 +9,23 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  applyMarkdownHeadingShortcut,
   indentMarkdownSelection,
   MarkdownSourceEditor,
 } from "./markdown-source-editor";
 
 describe("MarkdownSourceEditor", () => {
+  it("maps line starts including an empty first line in raw source", () => {
+    expect(applyMarkdownHeadingShortcut("\nX", 0, 0, 2).nextValue).toBe(
+      "## \nX",
+    );
+    expect(applyMarkdownHeadingShortcut("one\r\ntwo", 4, 4, 2).nextValue).toBe(
+      "one\r\n## two",
+    );
+    expect(indentMarkdownSelection("one\r\ntwo", 4, 4, false).value).toBe(
+      "one\r\n  two",
+    );
+  });
   it.each([
     ["- one\n- two", 0, 11, false, "  - one\n  - two", 2, 15],
     ["  - one\n  - two", 2, 15, true, "- one\n- two", 0, 11],

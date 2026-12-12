@@ -48,12 +48,14 @@ function getHeadingShortcutLevel(event: MarkdownHeadingShortcutEvent) {
 }
 
 export function applyMarkdownHeadingShortcut(
-  value: string,
+  source: string,
   selectionStart: number,
   selectionEnd: number,
   level: number,
 ): MarkdownHeadingShortcutResult {
-  const lineStart = value.lastIndexOf("\n", selectionStart - 1) + 1;
+  const value = sourceToTextarea(source);
+  const lineStart =
+    selectionStart === 0 ? 0 : value.lastIndexOf("\n", selectionStart - 1) + 1;
   const nextLineBreak = value.indexOf("\n", selectionStart);
   const lineEnd = nextLineBreak === -1 ? value.length : nextLineBreak;
   const line = value.slice(lineStart, lineEnd);
@@ -84,7 +86,10 @@ export function applyMarkdownHeadingShortcut(
   return {
     nextSelectionEnd: adjustSelection(selectionEnd),
     nextSelectionStart: adjustSelection(selectionStart),
-    nextValue: `${value.slice(0, lineStart)}${nextLine}${value.slice(lineEnd)}`,
+    nextValue: restoreSourceLineEndings(
+      source,
+      `${value.slice(0, lineStart)}${nextLine}${value.slice(lineEnd)}`,
+    ),
   };
 }
 
@@ -99,14 +104,18 @@ function assignForwardedRef<T>(ref: ForwardedRef<T>, value: T | null) {
 }
 
 export function indentMarkdownSelection(
-  value: string,
+  source: string,
   start: number,
   end: number,
   outdent: boolean,
 ) {
+  const value = sourceToTextarea(source);
   if (start === end && !outdent) {
     return {
-      value: `${value.slice(0, start)}  ${value.slice(end)}`,
+      value: restoreSourceLineEndings(
+        source,
+        `${value.slice(0, start)}  ${value.slice(end)}`,
+      ),
       start: start + 2,
       end: end + 2,
     };
@@ -140,7 +149,10 @@ export function indentMarkdownSelection(
       return outdent ? line.slice(removed) : `  ${line}`;
     });
   return {
-    value: value.slice(0, firstLine) + lines.join("\n") + value.slice(lastLine),
+    value: restoreSourceLineEndings(
+      source,
+      value.slice(0, firstLine) + lines.join("\n") + value.slice(lastLine),
+    ),
     start: nextStart,
     end: nextEnd,
   };
@@ -182,12 +194,12 @@ export const MarkdownSourceEditor = forwardRef<
         event.stopPropagation();
 
         const result = applyMarkdownHeadingShortcut(
-          textarea.value,
+          value,
           start,
           end,
           headingLevel,
         );
-        change(result.nextValue);
+        onChange(result.nextValue);
 
         requestAnimationFrame(() => {
           textarea.setSelectionRange(
@@ -201,19 +213,14 @@ export const MarkdownSourceEditor = forwardRef<
       if (event.key !== "Tab" || event.ctrlKey || event.metaKey || event.altKey)
         return;
       event.preventDefault();
-      const result = indentMarkdownSelection(
-        textarea.value,
-        start,
-        end,
-        event.shiftKey,
-      );
-      change(result.value);
+      const result = indentMarkdownSelection(value, start, end, event.shiftKey);
+      onChange(result.value);
 
       requestAnimationFrame(() => {
         textarea.setSelectionRange(result.start, result.end);
       });
     },
-    [change],
+    [onChange, value],
   );
 
   const setTextareaRef = useCallback(
