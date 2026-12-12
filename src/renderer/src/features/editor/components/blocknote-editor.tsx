@@ -1733,6 +1733,7 @@ interface RichEditorSelectAllEvent {
 }
 
 interface RichEditorHeadingShortcutEvent {
+  target?: EventTarget | null;
   altKey: boolean;
   ctrlKey: boolean;
   key: string;
@@ -3009,6 +3010,15 @@ export function shouldLetCodeMirrorHandleKeyboardEvent(
   return Boolean(targetElement?.closest(".editor-code-block__codemirror"));
 }
 
+function isRichEditorControl(target: EventTarget | null) {
+  // 语言搜索框等控件也挂在富文本根节点内，捕获阶段必须保留它们自己的选区与输入。
+  return Boolean(
+    getElementFromEventTarget(target)?.closest(
+      'input, textarea, select, button, [role="combobox"], [role="toolbar"], .editor-code-block__toolbar',
+    ),
+  );
+}
+
 export function selectEntireRichEditorContent(
   editor: RichEditorSelectionTarget,
 ): boolean {
@@ -3033,6 +3043,7 @@ export function handleRichEditorSelectAllShortcut(
   editor: RichEditorSelectionTarget,
 ): boolean {
   if (!isSelectAllShortcut(event)) return false;
+  if (isRichEditorControl(event.target)) return false;
   if (shouldLetCodeMirrorHandleKeyboardEvent(event.target)) return false;
 
   const targetElement = getElementFromEventTarget(event.target);
@@ -3060,6 +3071,11 @@ export function handleRichEditorHeadingShortcut(
 ): boolean {
   const level = getHeadingShortcutLevel(event);
   if (level === null) return false;
+  if (
+    isRichEditorControl(event.target ?? null) ||
+    shouldLetCodeMirrorHandleKeyboardEvent(event.target ?? null)
+  )
+    return false;
 
   const cursorPosition = editor.getTextCursorPosition();
   if (
@@ -4288,6 +4304,7 @@ function MountedBlockNoteEditor({
 
   const handlePasteCapture = useCallback(
     (event: React.ClipboardEvent<HTMLDivElement>) => {
+      if (isRichEditorControl(event.target)) return;
       markUserIntent();
       const handledExternalPaste = pasteExternalHTMLTables(
         editor,

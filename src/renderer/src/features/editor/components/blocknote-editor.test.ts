@@ -652,6 +652,36 @@ describe("BlockNoteEditor rich text selection", () => {
     expect(selection.to).toBe(doc.content.size);
   });
 
+  it("keeps editor shortcuts inside the code language search input", async () => {
+    setupMatchMedia();
+    setupDomMeasurements();
+    const path = "C:/notes/code-language-search.md";
+    const content = ["```ts", "const original = 1;", "```"].join("\n");
+    setupSessionTab(path, { content });
+    const session = renderRealSession(path, false, content);
+    try {
+      const button = await session.view.findByRole("button", {
+        name: "Change code language",
+      });
+      fireEvent.click(button);
+      const input = session.view.container.querySelector<HTMLInputElement>(
+        ".editor-code-block-language-popover input",
+      )!;
+      fireEvent.input(input, { target: { value: "py" } });
+      expect(document.activeElement).toBe(input);
+      for (const key of ["a", "2"]) {
+        expect(fireEvent.keyDown(input, { key, metaKey: true })).toBe(true);
+        expect(document.activeElement).toBe(input);
+      }
+      expect(session.runtime.current!.editor.document[0]).toMatchObject({
+        type: "codeBlock",
+        content: [{ text: "const original = 1;" }],
+      });
+    } finally {
+      session.view.unmount();
+    }
+  });
+
   it("lets CodeMirror handle command/control+a inside code blocks", () => {
     const editor = CoreEditorFactory.create({
       schema: editorSchema,
