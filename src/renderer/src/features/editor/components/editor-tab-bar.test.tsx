@@ -215,6 +215,59 @@ describe("editor tab keyboard interaction", () => {
     expect(tab).toHaveFocus();
   });
 
+  it("restores keyboard focus after closing through a button and the last tab menu", async () => {
+    vi.mocked(closeEditorTab)
+      .mockImplementationOnce(async (group, id) => {
+        useEditorStore.getState().removeTab(group, id);
+        return true;
+      })
+      .mockImplementationOnce(async (group, id) => {
+        useEditorStore.getState().removeTab(group, id);
+        return true;
+      });
+    render(<EditorTabBar groupId="group" />);
+    const button = screen.getByRole("button", { name: "关闭 one.md" });
+    button.focus();
+    fireEvent.click(button);
+    const next = screen.getByRole("tab", { name: "two.md" });
+    await waitFor(() => expect(next).toHaveFocus());
+    fireEvent.keyDown(next, { key: "ContextMenu" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "关闭" }));
+    const list = screen.getByRole("tablist");
+    await waitFor(() => expect(list).toHaveFocus());
+    fireEvent.keyDown(list, { key: "F10", shiftKey: true });
+    const create = screen.getByRole("menuitem", { name: "新建标签页" });
+    expect(create).toHaveFocus();
+    fireEvent.keyDown(create, { key: "Tab" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(list).toHaveFocus();
+  });
+
+  it("leaves focus in the editor when a slow tab close completes", async () => {
+    let finish!: () => void;
+    vi.mocked(closeEditorTab).mockImplementationOnce(async (group, id) => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      useEditorStore.getState().removeTab(group, id);
+      return true;
+    });
+    render(
+      <>
+        <EditorTabBar groupId="group" />
+        <textarea />
+      </>,
+    );
+    const tab = screen.getAllByRole("tab")[0];
+    tab.focus();
+    fireEvent.keyDown(tab, { key: "Delete" });
+    const input = screen.getByRole("textbox");
+    input.focus();
+    await act(async () => finish());
+    await new Promise(requestAnimationFrame);
+    expect(input).toHaveFocus();
+  });
+
   it("hides the configured toolbar actions in minimal layout", () => {
     useUIStore.setState({ layout: "minimal" });
     render(<EditorTabBar groupId="group" />);

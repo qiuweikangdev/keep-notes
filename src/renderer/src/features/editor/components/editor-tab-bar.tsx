@@ -224,10 +224,14 @@ export function EditorTabBar({
     contextMenuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
     const handleClose = () => setContextMenu(null);
     const handleEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (
+        event.key === "Escape" ||
+        (event.key === "Tab" &&
+          contextMenuRef.current?.contains(document.activeElement))
+      ) {
         event.preventDefault();
         handleClose();
-        origin?.focus();
+        origin?.focus({ preventScroll: true });
       }
     };
     document.addEventListener("click", handleClose);
@@ -261,10 +265,22 @@ export function EditorTabBar({
     setActiveTab(groupId, tabId);
   };
 
-  const closeTab = useCallback(
-    (tabId: string) => closeEditorTab(groupId, tabId),
-    [groupId],
-  );
+  const closeTab = async (tabId: string) => {
+    const list = tabListRef.current;
+    const keyboardFocus =
+      list?.contains(document.activeElement) ||
+      contextMenuRef.current?.contains(document.activeElement);
+    await closeEditorTab(groupId, tabId);
+    if (!keyboardFocus || !list) return;
+    // 关闭按钮、菜单和 Delete 键共用焦点恢复。异步保存期间切到正文时不能再抢回焦点。
+    requestAnimationFrame(() => {
+      if (!list.isConnected || document.activeElement !== document.body) return;
+      const selected = list.querySelector<HTMLElement>(
+        '[role="tab"][aria-selected="true"]',
+      );
+      (selected ?? list).focus({ preventScroll: true });
+    });
+  };
 
   const handleCloseTab = (e: React.MouseEvent, tabId: string) => {
     e.stopPropagation();
@@ -459,6 +475,25 @@ export function EditorTabBar({
         ref={tabListRef}
         role="tablist"
         aria-label="编辑器标签页"
+        tabIndex={group.tabs.length === 0 ? 0 : undefined}
+        onKeyDown={(event) => {
+          if (
+            group.tabs.length ||
+            !(
+              event.key === "ContextMenu" ||
+              (event.shiftKey && event.key === "F10")
+            )
+          )
+            return;
+          event.preventDefault();
+          const rect = event.currentTarget.getBoundingClientRect();
+          setContextMenu({
+            x: rect.left,
+            y: rect.bottom,
+            tabId: null,
+            tabWidth: null,
+          });
+        }}
         className="flex flex-1 min-w-0 overflow-x-auto overflow-y-hidden scrollbar-none h-full"
         onContextMenu={(event) => {
           if (!group.tabs.length) handleContextMenu(event, null);
@@ -521,17 +556,7 @@ export function EditorTabBar({
                   handleTabClick(tab.id);
                 } else if (event.key === "Delete") {
                   event.preventDefault();
-                  const list = event.currentTarget.parentElement;
-                  void closeTab(tab.id).then((closed) => {
-                    if (closed)
-                      requestAnimationFrame(() =>
-                        list
-                          ?.querySelector<HTMLElement>(
-                            '[role="tab"][aria-selected="true"]',
-                          )
-                          ?.focus(),
-                      );
-                  });
+                  void closeTab(tab.id);
                 } else if (
                   event.key === "ContextMenu" ||
                   (event.shiftKey && event.key === "F10")
@@ -671,7 +696,6 @@ export function EditorTabBar({
                   event.preventDefault();
                   items[nextIndex]?.focus();
                 }
-                if (event.key === "Tab") setContextMenu(null);
               }}
               className="fixed z-[100] overflow-y-auto py-1"
               style={{
