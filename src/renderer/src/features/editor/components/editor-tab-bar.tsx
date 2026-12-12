@@ -783,6 +783,7 @@ export function EditorTabBar({
               <MenuDivider />
               <MenuButton
                 icon={<SplitSquareHorizontal className="h-3.5 w-3.5" />}
+                disabled={contextTab?.loadStatus === "loading"}
                 onClick={() => {
                   setContextMenu(null);
                   onSplitRight();
@@ -792,6 +793,7 @@ export function EditorTabBar({
               </MenuButton>
               <MenuButton
                 icon={<SplitSquareVertical className="h-3.5 w-3.5" />}
+                disabled={contextTab?.loadStatus === "loading"}
                 onClick={() => {
                   setContextMenu(null);
                   onSplitDown();

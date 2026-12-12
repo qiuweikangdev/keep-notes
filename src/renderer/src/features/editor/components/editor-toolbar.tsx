@@ -114,12 +114,14 @@ export function EditorToolbar({
             <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-color)]" />
             <EditorActionMenuItem
               icon={<SplitSquareHorizontal className="h-3.5 w-3.5" />}
+              disabled={tab?.loadStatus === "loading"}
               onSelect={onSplitRight}
             >
               向右拆分
             </EditorActionMenuItem>
             <EditorActionMenuItem
               icon={<SplitSquareVertical className="h-3.5 w-3.5" />}
+              disabled={tab?.loadStatus === "loading"}
               onSelect={onSplitDown}
             >
               向下拆分

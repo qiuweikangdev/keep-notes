@@ -318,6 +318,23 @@ describe("editor store", () => {
     expect(useEditorStore.getState().activeGroupId).toBe("group-1");
   });
 
+  it("does not duplicate a load owned by another tab when splitting", () => {
+    const store = useEditorStore.getState();
+    const next = store.addTab("group-1", "next.md");
+    store.addPanelGroup("horizontal", "group-1");
+    store.beginTabLoad("group-1", next, "next.md");
+    store.setActiveTab("group-1", "tab-1");
+    store.addPanelGroup("vertical", "group-1", next);
+    store.completeTabLoad("group-1", next, "next.md", "New document");
+    expect(useEditorStore.getState().panelGroups).toHaveLength(1);
+    store.addPanelGroup("vertical", "group-1", next);
+    expect(useEditorStore.getState().panelGroups[1].tabs[0]).toMatchObject({
+      loadStatus: "ready",
+      pendingFilePath: null,
+      content: "New document",
+    });
+  });
+
   it("clones the source pane view and outline state when splitting", () => {
     richPaneViewStateRegistry.patch("group-1:tab-1", { scrollTop: 360 });
     useEditorStore

@@ -342,6 +342,8 @@ export const useEditorStore = create<EditorState>()(
           const sourceId = sourceTabId ?? activeGroup.activeTabId;
           const activeTab = activeGroup.tabs.find((t) => t.id === sourceId);
           if (sourceTabId && !activeTab) return;
+          // 读取结果只会回填发起加载的标签，提前复制会让新面板一直停留在加载状态。
+          if (activeTab?.loadStatus === "loading") return;
 
           // 创建新面板组，复制来源标签页
           const newTab = activeTab

@@ -273,6 +273,7 @@ function HomePageContent() {
         editorActions={{
           hasActiveTab: Boolean(editorActions.tab),
           isSourceMode: editorActions.tab?.mode === "source",
+          isTabLoading: editorActions.tab?.loadStatus === "loading",
           canOpenFloatingWindow: true,
           onOpenFloatingWindow: () => {
             void editorActions.handleOpenFloatingWindow();

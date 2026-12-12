@@ -260,6 +260,20 @@ describe("EditorToolbar diff action", () => {
     window.removeEventListener(DIFF_TOAST_EVENT, toastSpy);
   });
 
+  it("disables split actions until the active tab finishes loading", async () => {
+    useEditorStore
+      .getState()
+      .beginTabLoad("group-1", "tab-1", "/notes/next.md");
+    renderToolbar();
+    openActionMenu();
+    for (const name of ["向右拆分", "向下拆分"]) {
+      expect(await screen.findByRole("menuitem", { name })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+    }
+  });
+
   it("groups tab operations in the same action menu", async () => {
     const onNewTab = vi.fn();
     const onSplitRight = vi.fn();

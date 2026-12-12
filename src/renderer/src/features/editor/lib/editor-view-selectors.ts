@@ -69,7 +69,7 @@ export function selectTabBarSignature(groupId: string) {
     const tabs = group.tabs
       .map(
         (tab) =>
-          `${tab.id}\u001f${tab.pendingFilePath ?? tab.filePath ?? ""}\u001f${tab.isDirty}\u001f${tab.saveStatus}\u001f${tab.mode}`,
+          `${tab.id}\u001f${tab.pendingFilePath ?? tab.filePath ?? ""}\u001f${tab.isDirty}\u001f${tab.saveStatus}\u001f${tab.mode}\u001f${tab.loadStatus}`,
       )
       .join("\u001e");
     return `${group.activeTabId}\u001d${tabs}`;
@@ -130,6 +130,7 @@ export function selectEditorToolbarSignature(groupId: string) {
       tab.pendingFilePath ?? "",
       tab.filePath ?? "",
       tab.mode,
+      tab.loadStatus,
       tab.reloadKey,
       tab.parseErrorMessage ?? "",
     ].join("\u001e");

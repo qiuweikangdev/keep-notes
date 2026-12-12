@@ -319,7 +319,7 @@ describe("TitleBar", () => {
     expect(onOpenFloatingWindow).toHaveBeenCalledOnce();
   });
 
-  it("shows rich text as the target while the active tab is in source mode", async () => {
+  it("shows the source mode action and disables splits while a file is loading", async () => {
     const user = userEvent.setup();
 
     render(
@@ -330,6 +330,7 @@ describe("TitleBar", () => {
         editorActions={{
           hasActiveTab: true,
           isSourceMode: true,
+          isTabLoading: true,
           canOpenFloatingWindow: true,
           onOpenFloatingWindow: vi.fn(),
           onNewTab: vi.fn(),
@@ -344,6 +345,12 @@ describe("TitleBar", () => {
     expect(
       screen.getByRole("menuitem", { name: "切换到富文本模式" }),
     ).toBeInTheDocument();
+    for (const name of ["向右拆分", "向下拆分"]) {
+      expect(screen.getByRole("menuitem", { name })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+    }
   });
 
   it("shows compact-layout navigation when expanded and hides it when collapsed", () => {

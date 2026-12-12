@@ -329,6 +329,24 @@ describe("editor tab keyboard interaction", () => {
     },
   );
 
+  it("enables splitting a loading background tab once its content arrives", () => {
+    const store = useEditorStore.getState();
+    store.beginTabLoad("group", "two", "/notes/next.md");
+    render(<EditorTabBar groupId="group" />);
+    fireEvent.contextMenu(screen.getByRole("tab", { name: "next.md" }));
+    const split = screen.getByRole("menuitem", { name: "向右拆分" });
+    expect(split).toBeDisabled();
+    expect(screen.getByRole("menuitem", { name: "向下拆分" })).toBeDisabled();
+    act(() =>
+      store.completeTabLoad("group", "two", "/notes/next.md", "Loaded"),
+    );
+    expect(split).toBeEnabled();
+    fireEvent.click(split);
+    expect(useEditorStore.getState().panelGroups[1].tabs[0].content).toBe(
+      "Loaded",
+    );
+  });
+
   it("routes subsequent commands to the pane that created a tab via its menu", () => {
     useEditorStore.getState().addPanelGroup("horizontal", "group");
     const otherGroup = useEditorStore.getState().panelGroups[1];
