@@ -370,24 +370,48 @@ function hasUnclosedFencedCode(markdown: string): boolean {
   return openingFence !== null;
 }
 
-function normalizeExcessiveTrailingBlankLines(markdown: string): string {
-  const excessiveEnding = /(?:(?:\r\n|\r|\n)[\t ]*){3,}$/u.exec(markdown);
-  if (!excessiveEnding) return markdown;
+function scanTrailingLineEndings(markdown: string, skipSpaces = false) {
+  let start = markdown.length;
+  let count = 0;
+  // 只从末尾逆向扫描，CRLF 始终作为一个换行，避免正文中的连续换行触发正则回溯。
+  while (start > 0) {
+    let end = start;
+    if (skipSpaces) {
+      while (
+        end > 0 &&
+        (markdown[end - 1] === " " || markdown[end - 1] === "\t")
+      )
+        end--;
+    }
+    if (markdown[end - 1] === "\n")
+      start = end - (markdown[end - 2] === "\r" ? 2 : 1);
+    else if (markdown[end - 1] === "\r") start = end - 1;
+    else break;
+    count++;
+  }
+  return { start, count };
+}
 
-  const content = markdown.slice(0, excessiveEnding.index);
+function normalizeExcessiveTrailingBlankLines(markdown: string): string {
+  const { start, count } = scanTrailingLineEndings(markdown, true);
+  if (count < 3) return markdown;
+
+  const content = markdown.slice(0, start);
   // 未闭合围栏后的换行属于代码正文，不能按文档尾部空行压缩。
   if (hasUnclosedFencedCode(content)) return markdown;
 
-  const lineEnding = excessiveEnding[0].match(/\r\n|\r|\n/u)?.[0] ?? "\n";
+  const lineEnding = markdown.startsWith("\r\n", start)
+    ? "\r\n"
+    : markdown[start];
   return `${content}${lineEnding}${lineEnding}`;
 }
 
 function preserveSourceEnding(source: string, edited: string): string {
   if (!edited) return edited;
 
-  const sourceEnding = source.match(/(?:\r\n|\r|\n)+$/)?.[0] ?? "";
+  const sourceEnding = source.slice(scanTrailingLineEndings(source).start);
   return normalizeExcessiveTrailingBlankLines(
-    `${edited.replace(/(?:\r\n|\r|\n)+$/g, "")}${sourceEnding}`,
+    edited.slice(0, scanTrailingLineEndings(edited).start) + sourceEnding,
   );
 }
 

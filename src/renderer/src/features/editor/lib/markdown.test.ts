@@ -510,6 +510,15 @@ describe("markdownEquals", () => {
 });
 
 describe("repairMarkdownSourceBeforeParse", () => {
+  it("preserves long runs of Windows line endings inside the file", () => {
+    const input = "A" + "\r\n".repeat(2000) + "B";
+    expect(repairMarkdownSourceBeforeParse(input)).toBe(input);
+    expect(repairMarkdownSourceBeforeParse(input + "  \r\n\t\r\n \r\n")).toBe(
+      input + "  \r\n\r\n",
+    );
+    expect(repairMarkdownSourceBeforeParse("A\r\n \r\n")).toBe("A\r\n \r\n");
+  });
+
   it("collapses an excessive trailing blank-line run before parsing", () => {
     const source = `| A | B |\r\n| --- | --- |\r\n| 1 | 2 |${"\r\n".repeat(2_000)}`;
 
