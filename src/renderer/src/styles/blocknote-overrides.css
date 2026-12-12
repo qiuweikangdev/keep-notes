@@ -611,6 +611,9 @@
 }
 
 .editor-code-block-language-popover {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--editor-code-block-popover-bg);
   border: 1px solid rgba(148, 163, 184, 0.24);
   border-radius: 10px;
@@ -636,16 +639,20 @@
 }
 
 .editor-code-block__search-label {
+  flex-shrink: 0;
   border-color: rgba(148, 163, 184, 0.22) !important;
   background: var(--editor-code-block-control-bg);
   color: var(--editor-code-block-muted);
 }
 
 .editor-code-block__language-options {
+  min-height: 0;
+  overscroll-behavior: contain;
   scrollbar-color: rgba(148, 163, 184, 0.38) transparent;
 }
 
 .editor-code-block__language-option {
+  overflow-wrap: anywhere;
   color: var(--editor-code-block-text);
 }
 

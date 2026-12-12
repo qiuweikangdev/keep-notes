@@ -499,6 +499,8 @@ class EditorCodeBlockNodeView {
 
   private popover: HTMLDivElement | null = null;
 
+  private releaseLanguageLayout?: () => void;
+
   private node?: ProseMirrorNode;
 
   private readonly block: Block;
@@ -1187,6 +1189,7 @@ class EditorCodeBlockNodeView {
     popover.append(label, options);
     parent.appendChild(popover);
     this.popover = popover;
+    this.trackLanguageLayout(popover);
     this.languageButton.ariaExpanded = "true";
     let activeIndex = -1;
     let buttons = this.renderLanguageOptions(options, "");
@@ -1261,7 +1264,43 @@ class EditorCodeBlockNodeView {
     input.focus({ preventScroll: true });
   }
 
+  private trackLanguageLayout(popover: HTMLElement) {
+    const pane = this.dom.closest<HTMLElement>(
+      ".editor-rich-scroll, .quick-editor-window__scroll",
+    );
+    if (!pane) return;
+    const align = () => {
+      // 分屏会裁掉越过滚动容器的菜单。保留 8px 边距，在下方空间不足时向上展开。
+      const bounds = pane.getBoundingClientRect();
+      const trigger = this.languageButton.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return;
+      const above = trigger.top - bounds.top - 12;
+      const below = bounds.bottom - trigger.bottom - 12;
+      const flip = below < 320 && above > below;
+      popover.style.maxWidth = Math.max(0, bounds.width - 16) + "px";
+      popover.style.maxHeight = Math.max(0, flip ? above : below) + "px";
+      popover.style.top = flip ? "auto" : trigger.height + 4 + "px";
+      popover.style.bottom = flip ? "4px" : "auto";
+      const left = Math.max(
+        bounds.left + 8,
+        Math.min(trigger.left, bounds.right - popover.offsetWidth - 8),
+      );
+      popover.style.left = left - trigger.left + "px";
+    };
+    align();
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(align);
+    observer?.observe(pane);
+    pane.addEventListener("scroll", align);
+    this.releaseLanguageLayout = () => {
+      observer?.disconnect();
+      pane.removeEventListener("scroll", align);
+    };
+  }
+
   private closeLanguagePicker(restoreFocus = false) {
+    this.releaseLanguageLayout?.();
+    this.releaseLanguageLayout = undefined;
     document.removeEventListener(
       "pointerdown",
       this.closeLanguagePickerOnPointerDown,

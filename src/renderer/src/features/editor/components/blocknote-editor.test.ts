@@ -323,6 +323,33 @@ async function renderCodeToolbar() {
 }
 
 describe("code language picker", () => {
+  it("keeps the language menu inside a narrow pane and flips it near the bottom", async () => {
+    const { button, open, view } = await renderCodeToolbar();
+    const pane = button.closest<HTMLElement>(".editor-rich-scroll")!;
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(150, 100, 200, 400),
+    );
+    const trigger = vi
+      .spyOn(button, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(220, 425, 62, 28));
+    const input = open();
+    const menu = view.getByRole("dialog", { name: "Code language" });
+    expect(menu.style.maxWidth).toBe("184px");
+    expect(menu.style.top).toBe("auto");
+    expect(menu.style.maxHeight).toBe("313px");
+    trigger.mockReturnValue(new DOMRect(220, 110, 62, 28));
+    Object.defineProperty(menu, "offsetWidth", { value: 184 });
+    fireEvent.scroll(pane);
+    expect(menu.style.left).toBe("-62px");
+    expect(menu.style.top).not.toBe("auto");
+    expect(menu.style.maxHeight).toBe("350px");
+    expect(input).toHaveFocus();
+    fireEvent.keyDown(input, { key: "Escape" });
+    trigger.mockClear();
+    fireEvent.scroll(pane);
+    expect(trigger).not.toHaveBeenCalled();
+  });
+
   it("accepts the exact language or navigates filtered matches without moving focus", async () => {
     const { view, runtime, button, open } = await renderCodeToolbar();
     let input = open();
