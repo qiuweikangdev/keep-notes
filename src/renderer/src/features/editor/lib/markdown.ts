@@ -4102,7 +4102,19 @@ function prepareMarkdownBlocks<TBlock>(blocks: TBlock[]): TBlock[] {
     if (!isRecord(block) || needsRichMarkdownHTML(block)) return block;
 
     let markedBlock: Record<string, unknown> = block;
-    if (block.type === "paragraph" && getInlineText(block.content) === "\n") {
+    if (block.type === "codeBlock") {
+      // BlockNote 会把代码自身的最后一个换行当成围栏分隔符。只在导出副本中补足这个边界。
+      const text = getInlineText(block.content);
+      if (text.endsWith("\n")) {
+        markedBlock = {
+          ...block,
+          content: [{ type: "text", text: text + "\n", styles: {} }],
+        };
+      }
+    } else if (
+      block.type === "paragraph" &&
+      getInlineText(block.content) === "\n"
+    ) {
       // BlockNote 会丢弃仅含硬换行的段落，先用稳定标记参与序列化，稍后恢复为显式 HTML 换行。
       markedBlock = {
         ...markedBlock,
@@ -4114,7 +4126,7 @@ function prepareMarkdownBlocks<TBlock>(blocks: TBlock[]): TBlock[] {
           },
         ],
       };
-    } else if (block.type !== "codeBlock" && Array.isArray(block.content)) {
+    } else if (Array.isArray(block.content)) {
       const text = getInlineText(block.content);
       const trailingBreaks = text.match(/\n[\n\t \u00a0]*$/u);
       if (trailingBreaks && text.trim()) {

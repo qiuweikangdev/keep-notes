@@ -5,6 +5,19 @@ import { editorSchema } from "./blocknote-schema";
 import { parseMarkdown, serializeMarkdown } from "./markdown";
 
 describe("paragraph hard breaks", () => {
+  it.each(["abc\n", "abc\n\n", "\n"])(
+    "retains the final code line inside a fence for %j",
+    async (text) => {
+      const editor = BlockNoteEditor.create({ schema: editorSchema });
+      const source = "```js\n" + text + "\n```\n";
+      const blocks = await parseMarkdown(editor, source);
+      expect(blocks[0].content).toMatchObject([{ text }]);
+      const saved = await serializeMarkdown(editor, blocks);
+      expect(saved).toBe(source);
+      const reopened = await parseMarkdown(editor, saved);
+      expect(await serializeMarkdown(editor, reopened)).toBe(saved);
+    },
+  );
   it.each(["paragraph", "heading", "bulletListItem", "quote"] as const)(
     "does not serialize trailing breaks as literal backslashes in a %s",
     async (type) => {
