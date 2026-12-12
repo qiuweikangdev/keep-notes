@@ -5889,6 +5889,29 @@ describe("editor BlockNote schema", () => {
     expect(remaining.iter().from).toBe(inner.from);
   });
 
+  it.each(["ts", "text"])(
+    "keeps the else branch and adjacent statements visible when folding %s",
+    (language) => {
+      const content =
+        "if (ok) {\n  yes()\n} else {\n  no()\n}\nconst o = {\n  value: 1\n}; use(o)";
+      const { view, fold } = mountCodeBlock(content, language);
+      fold(1);
+      fold(6);
+      expect(view.contentDOM.textContent).toContain("} else {");
+      expect(view.contentDOM.textContent).toContain("}; use(o)");
+      expect(view.contentDOM.textContent).not.toContain("yes()");
+      expect(view.contentDOM.textContent).not.toContain("value: 1");
+      expect(view.state.doc.toString()).toBe(content);
+    },
+  );
+
+  it("uses the parser to ignore regex braces when folding TypeScript", () => {
+    const { view, fold } = mountCodeBlock(
+      "function f() {\n  return /}/.test(text)\n}\nnext()",
+    );
+    expect(fold(1).to).toBe(view.state.doc.line(3).from);
+  });
+
   it("folds a real BlockNote code block with the CodeMirror gutter", async () => {
     setupMatchMedia();
     const user = userEvent.setup();

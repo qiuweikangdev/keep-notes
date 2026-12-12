@@ -4,11 +4,13 @@ import {
   codeFolding,
   foldGutter,
   foldKeymap,
+  foldNodeProp,
   foldService,
   foldedRanges,
   HighlightStyle,
   indentUnit,
   syntaxHighlighting,
+  syntaxTree,
 } from "@codemirror/language";
 import {
   Compartment,
@@ -46,7 +48,10 @@ import {
   getImmediateCodeBlockLanguageExtension,
   loadCodeBlockLanguageExtension,
 } from "./editor-code-block-language-support";
-import { getCodeBlockFoldRanges } from "./editor-code-folding";
+import {
+  getCodeBlockFoldRanges,
+  isStaticImportStartLine,
+} from "./editor-code-folding";
 
 interface CodeBlockNodeViewProps {
   editor?: {
@@ -262,9 +267,13 @@ function getCodeMirrorFallbackFoldRanges(state: EditorState) {
   for (const range of getCodeBlockFoldRanges(state.doc.toString())) {
     const startLine = state.doc.line(range.startLine);
     const endLine = state.doc.line(range.endLine);
+    // 纯文本或解析器尚未就绪时，闭括号后面的 else、catch 和同行语句也要可见。
+    const sharedEnd =
+      !isStaticImportStartLine(startLine.text) &&
+      /^\s*[}\])](?=\s*\S)/.test(endLine.text);
     const foldRange = {
       from: startLine.to,
-      to: endLine.to,
+      to: sharedEnd ? endLine.from + endLine.text.search(/\S/) : endLine.to,
     };
 
     if (foldRange.to > foldRange.from) {
@@ -277,8 +286,30 @@ function getCodeMirrorFallbackFoldRanges(state: EditorState) {
   return rangesByStartPosition;
 }
 
-function getCodeMirrorFallbackFoldRange(state: EditorState, lineStart: number) {
-  return getCodeMirrorFallbackFoldRanges(state).get(lineStart) ?? null;
+function getCodeMirrorFallbackFoldRange(
+  state: EditorState,
+  lineStart: number,
+  lineEnd: number,
+) {
+  const fallback = getCodeMirrorFallbackFoldRanges(state).get(lineStart);
+  if (!fallback) return null;
+  // 保留连续 import 的合并折叠。普通作用域优先用语法树提供的字符边界。
+  if (isStaticImportStartLine(state.doc.lineAt(lineStart).text))
+    return fallback;
+  const stack = syntaxTree(state).resolveStack(lineEnd, 1);
+  for (let cursor: typeof stack | null = stack; cursor; cursor = cursor.next) {
+    const node = cursor.node;
+    if (node.to <= lineEnd) continue;
+    const range = node.type.prop(foldNodeProp)?.(node, state);
+    if (
+      range &&
+      range.from >= lineStart &&
+      range.from <= lineEnd &&
+      range.to > lineEnd
+    )
+      return range;
+  }
+  return fallback;
 }
 
 function isInsideFoldedCodeMirrorRange(view: CodeMirrorView, position: number) {

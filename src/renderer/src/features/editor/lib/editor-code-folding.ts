@@ -176,7 +176,7 @@ function collectIndentFoldRanges(lines: string[]): CodeBlockFoldRange[] {
   return ranges;
 }
 
-function isStaticImportStartLine(line: string): boolean {
+export function isStaticImportStartLine(line: string): boolean {
   const trimmedLine = line.trimStart();
 
   if (/^import\s*\(/.test(trimmedLine)) return false;
