@@ -1128,17 +1128,29 @@ class EditorCodeBlockNodeView {
     copyButton.addEventListener("mousedown", stopCodeMirrorControlEvent);
     copyButton.addEventListener("click", async (event) => {
       stopCodeMirrorControlEvent(event);
-      await navigator.clipboard?.writeText(
-        this.codeMirror.state.doc.toString(),
-      );
-      copyButton.replaceChildren(createCheckIconSvg());
-      copyButton.dataset.copied = "true";
+      // 剪贴板不可用或写入被拒绝时保留重试入口，不能误报成功。
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(
+          this.codeMirror.state.doc.toString(),
+        );
+        copied = true;
+      } catch {
+        copied = false;
+      }
+      if (!this.dom.isConnected) return;
+      copyButton.replaceChildren(copied ? createCheckIconSvg() : "!");
+      copyButton.dataset.copied = String(copied);
+      copyButton.ariaLabel = copied ? "Code copied" : "Copy failed";
+      copyButton.title = copied ? "已复制" : "复制失败，请重试";
       if (this.copyResetTimer !== null) {
         window.clearTimeout(this.copyResetTimer);
       }
       this.copyResetTimer = window.setTimeout(() => {
         copyButton.replaceChildren(createCopyIconSvg());
         delete copyButton.dataset.copied;
+        copyButton.ariaLabel = "Copy code";
+        copyButton.removeAttribute("title");
         this.copyResetTimer = null;
       }, 1200);
     });

@@ -322,6 +322,33 @@ async function renderCodeToolbar() {
   return { ...session, button, open };
 }
 
+describe("code copy button", () => {
+  it.each(["missing", "denied"])(
+    "reports a %s clipboard without showing success and can retry",
+    async (status) => {
+      const { view } = await renderCodeToolbar();
+      const button = view.getByRole("button", { name: "Copy code" });
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      if (status === "denied")
+        writeText.mockRejectedValueOnce(new Error("Denied"));
+      vi.stubGlobal("navigator", {
+        clipboard: status === "missing" ? undefined : { writeText },
+      });
+      await act(async () => {
+        fireEvent.click(button);
+      });
+      expect(button).not.toHaveAttribute("data-copied", "true");
+      expect(button).toHaveAccessibleName("Copy failed");
+      vi.stubGlobal("navigator", { clipboard: { writeText } });
+      await act(async () => {
+        fireEvent.click(button);
+      });
+      expect(writeText).toHaveBeenCalledWith("const original = 1;");
+      expect(button).toHaveAttribute("data-copied", "true");
+    },
+  );
+});
+
 describe("code language picker", () => {
   it("keeps the language menu inside a narrow pane and flips it near the bottom", async () => {
     const { button, open, view } = await renderCodeToolbar();

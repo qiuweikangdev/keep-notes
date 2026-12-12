@@ -446,6 +446,16 @@
   pointer-events: auto;
 }
 
+.editor-code-block-copy:focus-visible,
+.editor-code-block-copy[data-copied] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.editor-code-block-copy[data-copied="false"] {
+  color: var(--danger-color);
+}
+
 .editor-code-block-copy:hover {
   background: var(--editor-code-block-control-hover-bg);
   color: var(--editor-code-block-control-hover-text);
