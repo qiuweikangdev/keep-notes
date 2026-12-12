@@ -178,7 +178,11 @@ export function FindWidget({
     useState<FindWidgetPosition | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      // 关闭时原生输入框随之卸载，重开后不再保留上次输入的撤销状态。
+      editingField.current = false;
+      return;
+    }
     const focusInput = () => {
       inputRef.current?.focus();
       inputRef.current?.select();

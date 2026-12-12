@@ -224,6 +224,29 @@ describe("EditorWorkspace split rich editor mount", () => {
     expect(replace).toBeEnabled();
   });
 
+  it("resets field undo history when reopening search after a replacement", async () => {
+    useEditorStore.getState().setTabMode("group-1", "tab-1", "source");
+    render(<EditorWorkspace groupId="group-1" tabId="tab-1" />);
+    const source = screen.getByRole("textbox", { name: "Markdown 源码" });
+    act(() => editorFindController.open("group-1", "tab-1"));
+    const query = screen.getByPlaceholderText("查找");
+    fireEvent.change(query, { target: { value: "Large" } });
+    fireEvent.click(screen.getByRole("button", { name: "展开替换" }));
+    fireEvent.change(screen.getByPlaceholderText("替换"), {
+      target: { value: "Edited" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "替换当前匹配" }));
+    await waitFor(() => expect(source).toHaveValue("# Edited\n"));
+    fireEvent.change(query, { target: { value: "Edited" } });
+    fireEvent.keyDown(query, { key: "Escape" });
+    act(() => editorFindController.open("group-1", "tab-1"));
+    const reopened = screen.getByPlaceholderText("查找");
+    expect(fireEvent.keyDown(reopened, { key: "z", metaKey: true })).toBe(
+      false,
+    );
+    await waitFor(() => expect(source).toHaveValue("# Large\n"));
+  });
+
   it("never selects the text between separate matches", async () => {
     const state = useEditorStore.getState();
     state.setTabMode("group-1", "tab-1", "source");
