@@ -162,6 +162,7 @@ export function FindWidget({
   onUndoReplace,
 }: FindWidgetProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const editingField = useRef(false);
   const [portalPosition, setPortalPosition] =
     useState<FindWidgetPosition | null>(null);
 
@@ -212,6 +213,13 @@ export function FindWidget({
     onOptionsChange({ ...options, [key]: !options[key] });
   };
 
+  const replace = (all: boolean) => {
+    if (!matchCount) return;
+    editingField.current = false;
+    if (all) onReplaceAll();
+    else onReplaceCurrent();
+  };
+
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
@@ -229,6 +237,9 @@ export function FindWidget({
       onClose();
       return;
     }
+    // 刚编辑过查找或替换词时，撤销应交给输入框，避免意外回退上一次正文替换。
+    if (editingField.current && event.target instanceof HTMLInputElement)
+      return;
     if (
       (event.metaKey || event.ctrlKey) &&
       event.key.toLowerCase() === "z" &&
@@ -273,7 +284,10 @@ export function FindWidget({
               value={query}
               placeholder="查找"
               className="h-6 min-w-0 flex-1 rounded border border-[var(--border-color)] bg-[var(--bg-primary)] px-2 text-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent-color)]"
-              onChange={(event) => onQueryChange(event.target.value)}
+              onChange={(event) => {
+                editingField.current = true;
+                onQueryChange(event.target.value);
+              }}
               onKeyDown={handleSearchKeyDown}
             />
             <div className="flex items-center rounded bg-[var(--bg-primary)] text-[var(--text-secondary)]">
@@ -339,20 +353,23 @@ export function FindWidget({
                 value={replacement}
                 placeholder="替换"
                 className="h-6 min-w-0 flex-1 rounded border border-transparent bg-[var(--bg-primary)] px-2 text-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent-color)]"
-                onChange={(event) => onReplacementChange(event.target.value)}
+                onChange={(event) => {
+                  editingField.current = true;
+                  onReplacementChange(event.target.value);
+                }}
               />
               <div className="flex w-[172px] items-center gap-1">
                 <IconButton
                   label="替换当前匹配"
                   disabled={matchCount === 0}
-                  onClick={onReplaceCurrent}
+                  onClick={() => replace(false)}
                 >
                   <Replace className="h-4 w-4" />
                 </IconButton>
                 <IconButton
                   label="替换全部匹配"
                   disabled={matchCount === 0}
-                  onClick={onReplaceAll}
+                  onClick={() => replace(true)}
                 >
                   <ReplaceAll className="h-4 w-4" />
                 </IconButton>

@@ -201,5 +201,20 @@ describe("FindWidget", () => {
 
     await user.click(screen.getByRole("button", { name: "替换全部匹配" }));
     expect(onReplaceAll).toHaveBeenCalled();
+    const replacement = screen.getByPlaceholderText("替换");
+    fireEvent.change(replacement, { target: { value: "just typed" } });
+    expect(fireEvent.keyDown(replacement, { metaKey: true, key: "z" })).toBe(
+      true,
+    );
+    fireEvent.change(searchInput, { target: { value: "edited search" } });
+    expect(fireEvent.keyDown(searchInput, { ctrlKey: true, key: "z" })).toBe(
+      true,
+    );
+    expect(onUndoReplace).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "替换当前匹配" }));
+    expect(fireEvent.keyDown(replacement, { metaKey: true, key: "z" })).toBe(
+      false,
+    );
+    expect(onUndoReplace).toHaveBeenCalledTimes(1);
   });
 });
