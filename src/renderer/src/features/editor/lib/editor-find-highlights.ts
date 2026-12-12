@@ -91,6 +91,56 @@ export function applyEditorFindHighlights(
   return true;
 }
 
+function observeFindBlocks(
+  pane: HTMLElement | null,
+  ranges: readonly (Range | undefined)[],
+  scheduleRender: () => void,
+) {
+  if (
+    !pane ||
+    ranges.length < 64 ||
+    typeof IntersectionObserver === "undefined"
+  )
+    return;
+
+  // 只对有稳定段落边界的大批量命中做筛选。首帧和未确定可见性的布局照常测量。
+  const blocks = ranges.map((range) => {
+    const node = range?.commonAncestorContainer;
+    const element = node instanceof Element ? node : node?.parentElement;
+    const block = element?.closest(
+      "p, h1, h2, h3, h4, h5, h6, .bn-inline-content",
+    );
+    if (block && pane.contains(block) && !element?.closest(".cm-editor, pre"))
+      return block;
+  });
+  const hidden = new Set<Element>();
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const { target, isIntersecting, boundingClientRect } of entries) {
+        if (
+          !isIntersecting &&
+          boundingClientRect.width &&
+          boundingClientRect.height
+        )
+          hidden.add(target);
+        else hidden.delete(target);
+      }
+      scheduleRender();
+    },
+    { root: pane, rootMargin: "160px 0px" },
+  );
+  for (const block of new Set(blocks)) {
+    if (block) observer.observe(block);
+  }
+  return {
+    isHidden: (index: number) => {
+      const block = blocks[index];
+      return block && hidden.has(block);
+    },
+    disconnect: () => observer.disconnect(),
+  };
+}
+
 /**
  * 以只读覆盖层绘制匹配区域，不包裹或改写 ProseMirror 的文本节点，
  * 避免触发编辑器的 DOM 同步，并绕过 Electron 对 CSS Highlight API 的绘制缺陷。
@@ -114,6 +164,7 @@ export function renderEditorFindHighlightFallback(
     root.querySelector<HTMLElement>(selector);
   const markers: HTMLDivElement[] = [];
   let animationFrame: number | null = null;
+  let disposed = false;
   const render = () => {
     animationFrame = null;
     const bounds = pane?.getBoundingClientRect();
@@ -137,7 +188,7 @@ export function renderEditorFindHighlightFallback(
     // CodeMirror 滚动时会回收旧行。按原匹配序号读取当前节点，裁掉面板之外的所有矩形。
     const current = typeof ranges === "function" ? ranges() : ranges;
     current.forEach((range, rangeIndex) => {
-      if (!range) return;
+      if (!range || visibility?.isHidden(rangeIndex)) return;
       for (const rect of range.getClientRects()) {
         if (!rect.width || !rect.height) continue;
         const left = Math.max(rect.left - 1, leftEdge);
@@ -177,10 +228,15 @@ export function renderEditorFindHighlightFallback(
     });
   };
   const scheduleRender = () => {
-    if (animationFrame !== null) return;
+    if (disposed || animationFrame !== null) return;
     animationFrame = requestAnimationFrame(render);
   };
 
+  // 动态范围由 CodeMirror 按当前虚拟行生成，不缓存其节点或可见性。
+  const visibility =
+    typeof ranges === "function"
+      ? undefined
+      : observeFindBlocks(pane, ranges, scheduleRender);
   render();
   const observer =
     typeof ResizeObserver === "undefined"
@@ -193,6 +249,8 @@ export function renderEditorFindHighlightFallback(
   window.addEventListener("scroll", scheduleRender, true);
 
   return () => {
+    disposed = true;
+    visibility?.disconnect();
     observer?.disconnect();
     root.removeEventListener("scroll", scheduleRender, true);
     window.removeEventListener("resize", scheduleRender);

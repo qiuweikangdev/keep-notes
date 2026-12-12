@@ -11,6 +11,7 @@ const getMarkers = () =>
 afterEach(() => {
   document.body.replaceChildren();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("editor-find-highlights", () => {
@@ -108,6 +109,107 @@ describe("editor-find-highlights", () => {
     const clear = renderEditorFindHighlightFallback(root, [range], 0);
     expect(document.querySelector("[data-editor-find-highlight]")).toBeNull();
     clear();
+  });
+
+  it("skips offscreen paragraph geometry on scroll and releases the visibility observer", async () => {
+    const pane = document.createElement("div");
+    pane.className = "editor-rich-scroll";
+    pane.innerHTML =
+      "<p><strong>hit</strong></p>".repeat(400) + "<span>hit</span>";
+    document.body.append(pane);
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 300, 100),
+    );
+    const paragraphs = [...pane.querySelectorAll("p")];
+    let notify!: (entries: Partial<IntersectionObserverEntry>[]) => void;
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(
+          callback: typeof notify,
+          options: IntersectionObserverInit,
+        ) {
+          expect(options.root).toBe(pane);
+          notify = callback;
+        }
+        observe = observe;
+        disconnect = disconnect;
+      },
+    );
+    let visibleIndex = 0;
+    const ranges = collectEditorFindRanges(pane, "hit", {});
+    const read = vi.fn((index: number) => [
+      new DOMRect(10, visibleIndex === index ? 5 : 800, 20, 18),
+    ]);
+    ranges.forEach((range, index) => {
+      Object.defineProperty(range, "getClientRects", {
+        value: () => read(index),
+      });
+    });
+    const cleanup = renderEditorFindHighlightFallback(pane, ranges, 202);
+    // 首帧尚无相交信息，必须立即绘制。非段落布局保持逐范围测量。
+    expect(read).toHaveBeenCalledTimes(401);
+    expect(getMarkers()).toHaveLength(1);
+    expect(observe).toHaveBeenCalledTimes(400);
+    notify(
+      paragraphs.map((target, index) => ({
+        target,
+        isIntersecting: index < 3,
+        boundingClientRect: new DOMRect(0, index * 20, 300, 20),
+      })),
+    );
+    await new Promise(requestAnimationFrame);
+    read.mockClear();
+    pane.dispatchEvent(new Event("scroll"));
+    await new Promise(requestAnimationFrame);
+    expect(read.mock.calls.flat()).toEqual([0, 1, 2, 400]);
+    visibleIndex = 202;
+    notify([
+      {
+        target: paragraphs[202],
+        isIntersecting: true,
+        boundingClientRect: new DOMRect(0, 5, 300, 20),
+      },
+    ]);
+    await new Promise(requestAnimationFrame);
+    expect(getMarkers()[0]).toHaveAttribute(
+      "data-editor-find-highlight-active",
+      "true",
+    );
+    read.mockClear();
+    pane.dispatchEvent(new Event("scroll"));
+    cleanup();
+    expect(disconnect).toHaveBeenCalledOnce();
+    notify([]);
+    pane.dispatchEvent(new Event("scroll"));
+    await new Promise(requestAnimationFrame);
+    expect(read).not.toHaveBeenCalled();
+    expect(getMarkers()).toHaveLength(0);
+  });
+
+  it("keeps measuring large results when intersection information is unavailable", async () => {
+    vi.stubGlobal("IntersectionObserver", undefined);
+    const pane = document.createElement("div");
+    pane.className = "editor-rich-scroll";
+    pane.innerHTML = "<p>hit</p>".repeat(80);
+    document.body.append(pane);
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 300, 100),
+    );
+    const ranges = collectEditorFindRanges(pane, "hit", {});
+    const read = vi.fn(() => [new DOMRect(10, 800, 20, 18)]);
+    for (const range of ranges)
+      Object.defineProperty(range, "getClientRects", { value: read });
+    const cleanup = renderEditorFindHighlightFallback(pane, ranges, 0);
+    read.mockClear();
+    read.mockReturnValueOnce([new DOMRect(10, 20, 20, 18)]);
+    pane.dispatchEvent(new Event("scroll"));
+    await new Promise(requestAnimationFrame);
+    expect(read).toHaveBeenCalledTimes(80);
+    expect(getMarkers()).toHaveLength(1);
+    cleanup();
   });
 
   it("renders a fallback overlay when native custom highlights are unavailable", () => {
