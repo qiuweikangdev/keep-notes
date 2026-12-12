@@ -721,6 +721,32 @@ describe("editor BlockNote schema", () => {
     });
   });
 
+  it("keeps unrelated code folds through document undo and redo", () => {
+    const content = "function first() {\n  return 1;\n}\nnext()";
+    const { view, fold } = mountCodeBlock(content);
+    view.focus();
+    view.dispatch({ selection: { anchor: content.length } });
+    const first = fold(1);
+    view.dispatch({
+      changes: { from: content.length, insert: "x" },
+      selection: { anchor: content.length + 1 },
+      userEvent: "input.type",
+    });
+    expect(foldedRanges(view.state).size).toBe(1);
+    for (const redo of [false, true]) {
+      fireEvent.keyDown(view.contentDOM, {
+        key: "z",
+        shiftKey: redo,
+        ...(/Mac|iPhone|iPad/.test(navigator.platform)
+          ? { metaKey: true }
+          : { ctrlKey: true }),
+      });
+      expect(view.state.doc.toString()).toBe(redo ? content + "x" : content);
+      expect(foldedRanges(view.state).size).toBe(1);
+      expect(foldedRanges(view.state).iter().from).toBe(first.from);
+    }
+  });
+
   it("undoes CodeMirror input one completed line at a time", async () => {
     setupMatchMedia();
     const editor = CoreEditorFactory.create({

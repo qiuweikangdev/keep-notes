@@ -1001,15 +1001,31 @@ class EditorCodeBlockNodeView {
   }
 
   private syncCodeMirrorDocument(nextCodeText: string) {
-    if (this.codeMirror.state.doc.toString() === nextCodeText) return;
+    const previous = this.codeMirror.state.doc.toString();
+    if (previous === nextCodeText) return;
+
+    // 撤销和重做由外层文档驱动，只替换变化区间，让 CodeMirror 映射未修改区域的折叠状态。
+    let from = 0;
+    let to = previous.length;
+    let nextTo = nextCodeText.length;
+    while (from < to && from < nextTo && previous[from] === nextCodeText[from])
+      from++;
+    while (
+      to > from &&
+      nextTo > from &&
+      previous[to - 1] === nextCodeText[nextTo - 1]
+    ) {
+      to--;
+      nextTo--;
+    }
 
     this.isUpdatingFromProseMirror = true;
     try {
       this.codeMirror.dispatch({
         changes: {
-          from: 0,
-          to: this.codeMirror.state.doc.length,
-          insert: nextCodeText,
+          from,
+          to,
+          insert: nextCodeText.slice(from, nextTo),
         },
       });
     } finally {
