@@ -4,6 +4,44 @@ import { editorSchema } from "./blocknote-schema";
 import { parseMarkdown, serializeMarkdown } from "./markdown";
 
 describe("persistent rich table layout", () => {
+  it.each([
+    { underline: true },
+    { textColor: "red" },
+    { backgroundColor: "red" },
+    { bold: true },
+  ] as const)(
+    "round-trips a styled cell %j without resizing columns",
+    async (styles) => {
+      const editor = BlockNoteEditor.create({
+        schema: editorSchema,
+        initialContent: [
+          {
+            type: "table",
+            content: {
+              type: "tableContent",
+              headerRows: 1,
+              rows: [
+                { cells: ["A", "B"] },
+                {
+                  cells: [
+                    {
+                      type: "tableCell",
+                      content: [{ type: "text", text: "one", styles }],
+                    },
+                    "two",
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      });
+      const saved = await serializeMarkdown(editor, editor.document);
+      expect(saved.includes("keep-notes:rich-block")).toBe(!("bold" in styles));
+      const reopened = await parseMarkdown(editor, saved);
+      expect(reopened[0].content).toEqual(editor.document[0].content);
+    },
+  );
   it.each(["widths", "cellAlignment"] as const)(
     "retains %s after repeated reopening",
     async (layout) => {

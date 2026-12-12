@@ -28,14 +28,16 @@ export function needsRichMarkdownHTML(value: unknown): boolean {
       isRecord(cell) && isRecord(cell.props)
         ? (cell.props.textAlignment ?? "left")
         : "left";
-    // GFM 仅支持整列对齐；单独单元格的布局必须使用可往返的 HTML 表格。
+    // 表格的行和单元格不在普通 children 中；逐格检查 GFM 无法表达的样式和独立对齐。
     if (
       rows.some(
         (row) =>
           isRecord(row) &&
           Array.isArray(row.cells) &&
           row.cells.some(
-            (cell, column) => alignment(cell) !== alignment(first[column]),
+            (cell, column) =>
+              alignment(cell) !== alignment(first[column]) ||
+              needsRichMarkdownHTML(cell),
           ),
       )
     )
