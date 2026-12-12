@@ -31,6 +31,7 @@ const updateDirtyState = vi.fn();
 const base = useEditorStore.getState().panelGroups[0].tabs[0];
 const path = "session-save.md";
 const initial = "x".repeat(12000);
+const markers = (text: string) => text.replace(/[^AB]/g, "");
 const getState = () => useEditorStore.getState();
 const source = () =>
   screen.getByRole("textbox", { name: "Markdown 源码" }) as HTMLTextAreaElement;
@@ -275,7 +276,6 @@ it.each([300, 1000])(
     act(() => source().focus());
     fireEvent.change(source(), { target: { value: "B" + source().value } });
     await tick(2500);
-    const markers = (text: string) => text.replace(/[^AB]/g, "");
     expect({
       rich: markers(live()),
       source: markers(source().value),

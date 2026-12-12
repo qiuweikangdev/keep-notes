@@ -205,7 +205,8 @@ describe("EditorBridge close protection", () => {
     editorSaveCoordinator.schedule(path, "latest");
     render(<EditorBridge />);
 
-    const close = bridge.__getNextDirtyEditor();
+    const { __getNextDirtyEditor: nextDirty } = bridge;
+    const close = nextDirty();
     expect(updateDirtyState).toHaveBeenLastCalledWith(true);
     finishFirst();
     await writing;
@@ -223,12 +224,14 @@ describe("EditorBridge close protection", () => {
     });
     editorSaveCoordinator.schedule(path, "draft");
     render(<EditorBridge />);
-    await expect(bridge.__getNextDirtyEditor()).resolves.toMatchObject({
+    const { __getNextDirtyEditor: nextDirty, __onCloseSaveSuccess: saved } =
+      bridge;
+    await expect(nextDirty()).resolves.toMatchObject({
       filePath: path,
       content: "draft",
     });
     expect(editorSaveCoordinator.hasPending(path)).toBe(true);
-    bridge.__onCloseSaveSuccess("group-1", "tab-draft", path, "draft");
+    saved("group-1", "tab-draft", path, "draft");
     expect(editorSaveCoordinator.hasPending(path)).toBe(false);
     expect(updateDirtyState).toHaveBeenLastCalledWith(false);
   });
@@ -250,7 +253,8 @@ describe("EditorBridge close protection", () => {
     });
     try {
       render(<EditorBridge />);
-      bridge.__onCloseSaveSuccess("group-1", "tab-draft", path, "draft");
+      const { __onCloseSaveSuccess: saved } = bridge;
+      saved("group-1", "tab-draft", path, "draft");
       expect(updateDirtyState).toHaveBeenLastCalledWith(true);
     } finally {
       release();

@@ -351,6 +351,14 @@ vi.mock("@/store/shortcuts.store", () => ({
 
 import { App } from "./App";
 
+function floatingEditorSnapshot(content: string) {
+  return {
+    panelGroups: [
+      { id: "group-1", tabs: [{ id: "tab-1", filePath: null, content }] },
+    ],
+  };
+}
+
 describe("App shortcuts", () => {
   afterEach(() => {
     cleanup();
@@ -914,13 +922,8 @@ describe("App shortcuts", () => {
       state: EditorStoreSnapshot,
       previousState: EditorStoreSnapshot,
     ) => void;
-    const snapshot = (content: string) => ({
-      panelGroups: [
-        { id: "group-1", tabs: [{ id: "tab-1", filePath: null, content }] },
-      ],
-    });
-    const oldState = snapshot("old");
-    const newState = snapshot("x".repeat(100_000));
+    const oldState = floatingEditorSnapshot("old");
+    const newState = floatingEditorSnapshot("x".repeat(100_000));
     updateLinks([]);
     notify(newState, oldState);
     updateLinks(["tab-2"]);

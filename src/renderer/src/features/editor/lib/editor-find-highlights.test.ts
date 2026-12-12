@@ -5,6 +5,9 @@ import {
   renderEditorFindHighlightFallback,
 } from "./editor-find-highlights";
 
+const getMarkers = () =>
+  document.querySelectorAll<HTMLElement>("[data-editor-find-highlight]");
+
 afterEach(() => {
   document.body.replaceChildren();
   vi.restoreAllMocks();
@@ -58,8 +61,6 @@ describe("editor-find-highlights", () => {
     });
     const read = vi.fn(() => [first, undefined, second]);
     const clear = renderEditorFindHighlightFallback(root, read, 2);
-    const getMarkers = () =>
-      document.querySelectorAll<HTMLElement>("[data-editor-find-highlight]");
     const initial = getMarkers();
     expect(initial).toHaveLength(2);
     expect(initial[0]).toHaveStyle({
