@@ -19,6 +19,26 @@ function shape(value: unknown): unknown {
 }
 
 describe("structured Markdown quotes", () => {
+  it.each(["> [Example](https://example.com)", "> https://example.com"])(
+    "does not exit a linked quote at its end: %s",
+    async (source) => {
+      const editor = BlockNoteEditor.create({ schema: editorSchema });
+      editor.mount(document.createElement("div"));
+      try {
+        editor.replaceBlocks(
+          editor.document,
+          await parseMarkdown(editor, source),
+        );
+        editor.setTextCursorPosition(editor.document[0], "end");
+        const view = editor.prosemirrorView;
+        const event = new KeyboardEvent("keydown", { key: "Backspace" });
+        view.someProp("handleKeyDown", (handler) => handler(view, event));
+        expect(editor.document[0].type).toBe("quote");
+      } finally {
+        editor._tiptapEditor.destroy();
+      }
+    },
+  );
   it.each([
     ["ordered", "> Intro\n>\n> 3. First\n> 4. Second\n", "numberedListItem"],
     ["task", "> Intro\n>\n> - [x] Done\n> - [ ] Todo\n", "checkListItem"],

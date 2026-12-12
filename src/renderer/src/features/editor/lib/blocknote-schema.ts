@@ -2805,6 +2805,9 @@ function appendPlainTextToInlineContent(content: unknown, text: string) {
 
 // 通过 >  输入规则创建出的空引用块，现在按 Backspace 会直接回退成空的普通段落，不再残留 > 触发文本
 function isEmptyQuoteBackspaceContent(content: unknown) {
+  // 链接文字保存在子节点中，不能被当成输入规则留下的空引用或单个大于号。
+  if (Array.isArray(content) && content.some((item) => item?.type === "link"))
+    return false;
   const text = getInlineContentText(content).trim();
 
   return text === "" || text === ">";
