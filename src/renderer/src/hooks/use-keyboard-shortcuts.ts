@@ -13,7 +13,9 @@ import {
 import {
   editorSaveCoordinator,
   flushEditorChange,
+  richDocumentSessionManager,
 } from "@/features/editor/lib/editor-runtime";
+import { getEditorDocumentPath } from "@/features/editor/lib/editor-document-path";
 import { closeEditorTab } from "@/features/editor/lib/editor-tab-closing";
 
 /**
@@ -64,43 +66,72 @@ function useShortcutMap(): Map<string, ShortcutAction> {
   }, [shortcuts]);
 }
 
-function getActiveEditorTarget() {
-  const state = useEditorStore.getState();
-  const activeGroup = state.panelGroups.find(
-    (group) => group.id === state.activeGroupId,
-  );
-  const activeTab = activeGroup?.tabs.find(
-    (tab) => tab.id === activeGroup.activeTabId,
-  );
+interface SaveTarget {
+  groupId: string | null;
+  tabId: string | null;
+  documentPath: string | null;
+  filePath: string | null;
+  temporaryTitle: string | null;
+  content: string;
+}
 
-  if (activeGroup && activeTab) {
+function getSaveTarget(original?: SaveTarget): SaveTarget | null {
+  const state = useEditorStore.getState();
+  const group = state.panelGroups.find(
+    (item) => item.id === (original ? original.groupId : state.activeGroupId),
+  );
+  const tab = group?.tabs.find(
+    (item) => item.id === (original ? original.tabId : group.activeTabId),
+  );
+  if (group && tab) {
+    // 等待分屏合并或另存为期间，用户可能切换标签，原标签也可能改开其他文件。
+    const documentPath = getEditorDocumentPath(tab);
+    if (
+      tab.pendingFilePath ||
+      (original && original.documentPath !== documentPath)
+    )
+      return null;
     return {
-      groupId: activeGroup.id,
-      tabId: activeTab.id,
-      filePath: activeTab.filePath,
-      temporaryTitle: activeTab.temporaryTitle ?? null,
-      content: activeTab.content,
+      groupId: group.id,
+      tabId: tab.id,
+      documentPath,
+      filePath: tab.filePath,
+      temporaryTitle: tab.temporaryTitle ?? null,
+      content: tab.content,
     };
   }
 
+  if (original && (original.tabId || original.filePath !== state.filePath))
+    return null;
   return {
     groupId: null,
     tabId: null,
+    documentPath: state.filePath,
     filePath: state.filePath,
     temporaryTitle: null,
     content: state.content,
   };
 }
 
-function markSaveAsSuccess(filePath: string) {
-  const state = useEditorStore.getState();
-  const activeGroup = state.panelGroups.find(
-    (group) => group.id === state.activeGroupId,
-  );
+function hasPendingRichChange(path: string) {
+  return richDocumentSessionManager
+    .getRuntime(path)
+    ?.hasPendingDocumentChange?.();
+}
 
-  if (activeGroup) {
-    state.setTabFilePath(activeGroup.id, activeGroup.activeTabId, filePath);
-    state.setTabDirty(activeGroup.id, activeGroup.activeTabId, false);
+function markSaveAsSuccess(snapshot: SaveTarget, filePath: string) {
+  const target = getSaveTarget(snapshot);
+  // 弹窗只写入了打开时的快照，不能把等待期间的新编辑标记为已保存。
+  if (
+    !target ||
+    target.content !== snapshot.content ||
+    (target.documentPath && hasPendingRichChange(target.documentPath))
+  )
+    return;
+  const state = useEditorStore.getState();
+  if (target.groupId && target.tabId) {
+    state.setTabFilePath(target.groupId, target.tabId, filePath);
+    state.setTabDirty(target.groupId, target.tabId, false);
     return;
   }
 
@@ -133,42 +164,36 @@ export function useKeyboardShortcuts() {
     }
   }, [resetEditor, setFilePath]);
 
-  const saveActiveEditorAs = useCallback(async () => {
-    const target = getActiveEditorTarget();
+  const saveActiveEditorFile = useCallback(async (saveAs = false) => {
+    const target = getSaveTarget();
+    if (!target) return;
     if (target.groupId && target.tabId) {
-      // 先冲刷编辑器内部的延迟序列化，确保保存弹窗写入的是最新内容。
       await flushEditorChange(target.groupId, target.tabId);
     }
-
-    const latestTarget = getActiveEditorTarget();
-    const result = latestTarget.temporaryTitle
-      ? await window.electronAPI.saveAs(
-          latestTarget.content,
-          latestTarget.temporaryTitle,
-        )
-      : await window.electronAPI.saveAs(latestTarget.content);
-    if (result.code === CodeResult.Success && result.data) {
-      markSaveAsSuccess(result.data.filePath);
+    // 源码标签没有本地草稿时，同文档的富文本分屏仍可能在等待序列化。
+    const path = target.documentPath;
+    if (path && hasPendingRichChange(path)) {
+      await richDocumentSessionManager.serializePendingChange(path);
+      if (hasPendingRichChange(path)) return;
     }
-  }, []);
 
-  const saveActiveEditorFile = useCallback(async () => {
-    const target = getActiveEditorTarget();
-    if (!target.filePath) {
-      await saveActiveEditorAs();
+    const snapshot = getSaveTarget(target);
+    if (!snapshot) return;
+    if (snapshot.filePath && !saveAs) {
+      editorSaveCoordinator.schedule(snapshot.filePath, snapshot.content);
+      await editorSaveCoordinator.flush(snapshot.filePath);
       return;
     }
-
-    if (target.groupId && target.tabId) {
-      // 手动保存需要立刻落盘，不能等待自动保存的防抖窗口。
-      await flushEditorChange(target.groupId, target.tabId);
+    const result = snapshot.temporaryTitle
+      ? await window.electronAPI.saveAs(
+          snapshot.content,
+          snapshot.temporaryTitle,
+        )
+      : await window.electronAPI.saveAs(snapshot.content);
+    if (result.code === CodeResult.Success && result.data) {
+      markSaveAsSuccess(snapshot, result.data.filePath);
     }
-
-    const latestTarget = getActiveEditorTarget();
-    const filePath = latestTarget.filePath ?? target.filePath;
-    editorSaveCoordinator.schedule(filePath, latestTarget.content);
-    await editorSaveCoordinator.flush(filePath);
-  }, [saveActiveEditorAs]);
+  }, []);
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -290,7 +315,7 @@ export function useKeyboardShortcuts() {
           break;
 
         case "saveAs":
-          void saveActiveEditorAs();
+          void saveActiveEditorFile(true);
           break;
 
         case "closeTab": {
@@ -327,6 +352,5 @@ export function useKeyboardShortcuts() {
     toggleTheme,
     setSettingsOpen,
     saveActiveEditorFile,
-    saveActiveEditorAs,
   ]);
 }

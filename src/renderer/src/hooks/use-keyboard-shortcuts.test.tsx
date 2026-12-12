@@ -1,7 +1,11 @@
 import { render, waitFor, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { editorSaveCoordinator } from "@/features/editor/lib/editor-runtime";
+import {
+  editorSaveCoordinator,
+  registerEditorChangeFlusher,
+  richDocumentSessionManager,
+} from "@/features/editor/lib/editor-runtime";
 import { CodeResult } from "@/types";
 import {
   useEditorStore,
@@ -49,7 +53,8 @@ function setActiveEditorTab(
 describe("useKeyboardShortcuts save action", () => {
   const saveAs = vi.fn();
   const writeFile = vi.fn();
-  let menuActionListener: ((action: "closeTab") => void) | null = null;
+  let menuActionListener: ((action: "closeTab" | "saveAs") => void) | null =
+    null;
 
   beforeEach(() => {
     vi.useRealTimers();
@@ -67,7 +72,7 @@ describe("useKeyboardShortcuts save action", () => {
       configurable: true,
       value: {
         getPlatform: () => "darwin",
-        onMenuAction: (listener: (action: "closeTab") => void) => {
+        onMenuAction: (listener: (action: "closeTab" | "saveAs") => void) => {
           menuActionListener = listener;
           return () => undefined;
         },
@@ -96,6 +101,119 @@ describe("useKeyboardShortcuts save action", () => {
       );
     });
     expect(saveAs).not.toHaveBeenCalled();
+  });
+
+  it("flushes the shared rich document when saving from an untouched source pane", async () => {
+    const path = "/notes/split.md";
+    setActiveEditorTab(path, "# Before");
+    const { id, activeTabId } = useEditorStore.getState().panelGroups[0];
+    useEditorStore.getState().setTabMode(id, activeTabId, "source");
+    let pending = true;
+    const unregister = richDocumentSessionManager.registerRuntime(path, {
+      path,
+      surface: document.createElement("div"),
+      hasPendingDocumentChange: () => pending,
+      serializePendingChange: async () => {
+        useEditorStore.getState().syncFileContent(path, "# Rich edit");
+        pending = false;
+      },
+      destroy: vi.fn(),
+      cancelPendingWork: vi.fn(),
+      isDirty: () => true,
+      isSaving: () => false,
+      isReloading: () => false,
+    });
+    try {
+      render(<KeyboardShortcutsHarness />);
+      fireEvent.keyDown(window, { key: "s", metaKey: true });
+      await waitFor(() =>
+        expect(writeFile).toHaveBeenCalledWith(path, "# Rich edit"),
+      );
+    } finally {
+      unregister();
+    }
+  });
+
+  it("keeps Cmd+S on the original file when a split merge opens a conflict draft", async () => {
+    setActiveEditorTab("/notes/original.md", "# Before");
+    const state = useEditorStore.getState();
+    const { id, activeTabId } = state.panelGroups[0];
+    const unregister = registerEditorChangeFlusher(
+      id,
+      activeTabId,
+      async () => {
+        state.setTabContent(id, activeTabId, "# Updated");
+        state.setTabContent(id, state.addTab(id), "# Conflict draft");
+      },
+    );
+    try {
+      render(<KeyboardShortcutsHarness />);
+      fireEvent.keyDown(window, { key: "s", metaKey: true });
+      await waitFor(() => expect(writeFile).toHaveBeenCalledOnce());
+      expect(writeFile).toHaveBeenCalledWith("/notes/original.md", "# Updated");
+      expect(useEditorStore.getState().panelGroups[0].tabs[1].isDirty).toBe(
+        true,
+      );
+    } finally {
+      unregister();
+    }
+  });
+
+  it("abandons a pending save when that tab starts displaying a different file", async () => {
+    setActiveEditorTab("/notes/original.md", "# Before");
+    const state = useEditorStore.getState();
+    const { id, activeTabId } = state.panelGroups[0];
+    const unregister = registerEditorChangeFlusher(
+      id,
+      activeTabId,
+      async () => {
+        state.beginTabLoad(id, activeTabId, "/notes/other.md");
+        state.completeTabLoad(id, activeTabId, "/notes/other.md", "# Other");
+      },
+    );
+    try {
+      render(<KeyboardShortcutsHarness />);
+      fireEvent.keyDown(window, { key: "s", metaKey: true });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(writeFile).not.toHaveBeenCalled();
+    } finally {
+      unregister();
+    }
+  });
+
+  it("binds Save As to the original draft if another tab opens during the dialog", async () => {
+    setActiveEditorTab(null, "# Original");
+    saveAs.mockImplementationOnce(async () => {
+      const state = useEditorStore.getState();
+      const group = state.panelGroups[0].id;
+      state.setTabContent(group, state.addTab(group), "# Other");
+      return { code: CodeResult.Success, data: { filePath: "/notes/new.md" } };
+    });
+    render(<KeyboardShortcutsHarness />);
+    fireEvent.keyDown(window, { key: "s", metaKey: true });
+    await waitFor(() => expect(saveAs).toHaveBeenCalledOnce());
+    expect(useEditorStore.getState().panelGroups[0].tabs).toMatchObject([
+      { filePath: "/notes/new.md", content: "# Original", isDirty: false },
+      { filePath: null, content: "# Other", isDirty: true },
+    ]);
+  });
+
+  it("keeps newer changes dirty when the Save As dialog has already received an older snapshot", async () => {
+    setActiveEditorTab("/notes/original.md", "# Original");
+    saveAs.mockImplementationOnce(async () => {
+      const state = useEditorStore.getState();
+      const { id, activeTabId } = state.panelGroups[0];
+      state.setTabContent(id, activeTabId, "# Newer");
+      return { code: CodeResult.Success, data: { filePath: "/notes/new.md" } };
+    });
+    render(<KeyboardShortcutsHarness />);
+    menuActionListener?.("saveAs");
+    await waitFor(() => expect(saveAs).toHaveBeenCalledWith("# Original"));
+    expect(useEditorStore.getState().panelGroups[0].tabs[0]).toMatchObject({
+      filePath: "/notes/original.md",
+      content: "# Newer",
+      isDirty: true,
+    });
   });
 
   it("associates an untitled tab with the saved file and saves edits directly afterward", async () => {
