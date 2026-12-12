@@ -91,25 +91,40 @@ export function useEditorTabActions({
     };
   }, [detectGitRepo, repositoryRoot]);
 
-  const flushRichSnapshot = useCallback(
+  const flushEditorSnapshot = useCallback(
     async (
       targetTab: EditorTab,
       reconcileSource = false,
     ): Promise<EditorTab | null> => {
-      if (targetTab.mode === "rich") {
-        const documentPath = getEditorDocumentPath(targetTab);
-        if (richDocumentSessionManager.getRuntime(documentPath)) {
-          await richDocumentSessionManager.serializePendingChange(
-            documentPath,
-            { reconcileSource },
-          );
-        } else {
-          await flushEditorChange(groupId, targetTab.id, { reconcileSource });
+      const documentPath = getEditorDocumentPath(targetTab);
+      if (
+        targetTab.mode === "rich" &&
+        richDocumentSessionManager.getRuntime(documentPath)
+      ) {
+        await richDocumentSessionManager.serializePendingChange(documentPath, {
+          reconcileSource,
+        });
+      } else {
+        // 分屏中的源码输入可能仍在合并，切换模式前需保留原标签和模式直到合并完成。
+        await flushEditorChange(groupId, targetTab.id, { reconcileSource });
+        if (
+          richDocumentSessionManager
+            .getRuntime(documentPath)
+            ?.hasPendingDocumentChange?.()
+        ) {
+          await richDocumentSessionManager.serializePendingChange(documentPath);
         }
       }
 
       const latestTab = getTargetTab();
-      return latestTab?.id === targetTab.id ? latestTab : null;
+      if (
+        latestTab?.id !== targetTab.id ||
+        latestTab.mode !== targetTab.mode ||
+        latestTab.pendingFilePath ||
+        getEditorDocumentPath(latestTab) !== documentPath
+      )
+        return null;
+      return latestTab;
     },
     [getTargetTab, groupId],
   );
@@ -119,10 +134,8 @@ export function useEditorTabActions({
       let currentTab: EditorTab | null | undefined = getTargetTab();
       if (!currentTab || currentTab.mode === mode) return;
 
-      if (currentTab.mode === "rich" && mode === "source") {
-        currentTab = await flushRichSnapshot(currentTab, true);
-        if (!currentTab) return;
-      }
+      currentTab = await flushEditorSnapshot(currentTab, mode === "source");
+      if (!currentTab) return;
       if (mode === "rich") {
         // 解析错误的显式重试绕过块缓存，普通文件打开仍可复用相同源码。
         if (currentTab.parseErrorMessage)
@@ -137,13 +150,13 @@ export function useEditorTabActions({
         reloadRichDocument: !canReuseRichDocument,
       });
     },
-    [flushRichSnapshot, getTargetTab, groupId, setTabMode, setTabParseError],
+    [flushEditorSnapshot, getTargetTab, groupId, setTabMode, setTabParseError],
   );
 
   const handleDiff = useCallback(async () => {
     let currentTab: EditorTab | null | undefined = getTargetTab();
     if (!currentTab?.filePath || !repositoryRoot) return;
-    currentTab = await flushRichSnapshot(currentTab);
+    currentTab = await flushEditorSnapshot(currentTab);
     if (!currentTab?.filePath) return;
     const filePath = currentTab.filePath;
     const editorContent = currentTab.content;
@@ -175,7 +188,7 @@ export function useEditorTabActions({
     updateContent(headContent, editorContent);
   }, [
     closeDiff,
-    flushRichSnapshot,
+    flushEditorSnapshot,
     getFileHeadContent,
     getGitStatus,
     getTargetTab,
@@ -203,7 +216,7 @@ export function useEditorTabActions({
       return;
     }
 
-    currentTab = await flushRichSnapshot(currentTab);
+    currentTab = await flushEditorSnapshot(currentTab);
     if (!currentTab) return;
     window.electronAPI.createQuickEditorWindow({
       content: currentTab.content,
@@ -215,7 +228,7 @@ export function useEditorTabActions({
         repositoryRoot,
       },
     });
-  }, [flushRichSnapshot, getTargetTab, groupId, repositoryRoot]);
+  }, [flushEditorSnapshot, getTargetTab, groupId, repositoryRoot]);
 
   const handleDiscard = useCallback(async () => {
     const currentTab = getTargetTab();

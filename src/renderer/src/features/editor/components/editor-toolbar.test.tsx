@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -15,6 +16,7 @@ import {
   backgroundEditorSaveCoordinator,
   editorCache,
   editorSaveCoordinator,
+  registerEditorChangeFlusher,
   richDocumentSessionManager,
 } from "../lib/editor-runtime";
 import type { RichDocumentRuntime } from "../lib/rich-document-session-manager";
@@ -493,6 +495,90 @@ describe("EditorToolbar diff action", () => {
       const tab = useEditorStore.getState().panelGroups[0].tabs[0];
       expect(tab.mode).toBe("rich");
       expect(tab.reloadKey).toBe(0);
+    });
+  });
+
+  it.each(["切换到富文本模式", "浮动窗口", "比较差异"])(
+    "waits for the pending source merge before %s",
+    async (action) => {
+      const state = useEditorStore.getState();
+      state.setTabMode("group-1", "tab-1", "source");
+      let finish!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const flush = vi.fn(async () => {
+        await gate;
+        state.setTabContent("group-1", "tab-1", "# Merged");
+      });
+      unregisterRuntime = registerEditorChangeFlusher(
+        "group-1",
+        "tab-1",
+        flush,
+      );
+      renderToolbar();
+      openActionMenu();
+      fireEvent.click(await screen.findByRole("menuitem", { name: action }));
+      expect(flush).toHaveBeenCalledOnce();
+      expect(useEditorStore.getState().panelGroups[0].tabs[0].mode).toBe(
+        "source",
+      );
+      expect(window.electronAPI.createQuickEditorWindow).not.toHaveBeenCalled();
+      expect(electronMocks.getFileHeadContent).not.toHaveBeenCalled();
+      finish();
+      await waitFor(() => {
+        if (action === "切换到富文本模式") {
+          expect(
+            useEditorStore.getState().panelGroups[0].tabs[0],
+          ).toMatchObject({
+            mode: "rich",
+            content: "# Merged",
+          });
+        } else if (action === "浮动窗口") {
+          expect(
+            window.electronAPI.createQuickEditorWindow,
+          ).toHaveBeenCalledWith(
+            expect.objectContaining({ content: "# Merged" }),
+          );
+        } else {
+          expect(diffStoreMock.openDiff).toHaveBeenCalledWith(
+            "/notes/readme.md",
+            "# same",
+            "# Merged",
+          );
+        }
+      });
+    },
+  );
+
+  it("does not switch modes on a different file loaded during a source merge", async () => {
+    const state = useEditorStore.getState();
+    state.setTabMode("group-1", "tab-1", "source");
+    const path = "/notes/other.md";
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    unregisterRuntime = registerEditorChangeFlusher(
+      "group-1",
+      "tab-1",
+      () => gate,
+    );
+    renderToolbar();
+    openActionMenu();
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "切换到富文本模式" }),
+    );
+    await act(async () => {
+      state.beginTabLoad("group-1", "tab-1", path);
+      state.completeTabLoad("group-1", "tab-1", path, "# Other");
+      state.setTabMode("group-1", "tab-1", "source");
+      finish();
+      await gate;
+    });
+    expect(useEditorStore.getState().panelGroups[0].tabs[0]).toMatchObject({
+      filePath: path,
+      mode: "source",
     });
   });
 
