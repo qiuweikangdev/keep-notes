@@ -39,6 +39,7 @@ import {
 } from "../lib/editor-find-highlights";
 import { editorFindController } from "../lib/editor-find-controller";
 import { EditorReplacementHistory } from "../lib/editor-replacement-history";
+import { useSplitSourceEdit } from "../lib/use-split-source-edit";
 import { EditorStateView } from "./editor-state-view";
 import { FindWidget } from "./find-widget";
 import { MarkdownSourceEditor } from "./markdown-source-editor";
@@ -299,6 +300,14 @@ export function EditorWorkspace({
     },
     [getCurrentTab, groupId, setTabContent, syncFileContent, tabId],
   );
+  const sourceEdit = useSplitSourceEdit(
+    groupId,
+    tabId,
+    tabDocumentPath,
+    tabContent,
+    sourceEditorRef,
+    handleSourceChange,
+  );
 
   const openFindWidget = useCallback(() => {
     setIsFindOpen(true);
@@ -372,7 +381,12 @@ export function EditorWorkspace({
   const getCurrentReplacementTab = useCallback(async () => {
     let currentTab = getCurrentTab();
     if (!currentTab) return null;
-    if (currentTab.mode === "rich") {
+    if (
+      currentTab.mode === "rich" ||
+      richDocumentSessionManager
+        .getRuntime(getEditorDocumentPath(currentTab))
+        ?.hasPendingDocumentChange?.()
+    ) {
       // 查找结果可以来自旧 store 快照；替换前先把实时 BlockNote 文档序列化完成。
       await richDocumentSessionManager.serializePendingChange(
         getEditorDocumentPath(currentTab),
@@ -524,10 +538,10 @@ export function EditorWorkspace({
                 fontFamily={appearance.codeFont}
                 fontSize={appearance.fontSize}
                 lineHeight={appearance.lineHeight}
-                value={tabContent}
+                value={sourceEdit.value}
                 resetKey={tabResetKey}
                 scrollTop={tabScrollTop}
-                onChange={handleSourceChange}
+                onChange={sourceEdit.onChange}
                 onScrollTopChange={(scrollTop) =>
                   setTabScrollTop(groupId, tabId, scrollTop)
                 }

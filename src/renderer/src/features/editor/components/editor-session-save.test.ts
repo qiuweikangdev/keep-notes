@@ -10,6 +10,7 @@ import {
 import { createElement as h } from "react";
 
 import { useEditorStore } from "@/store/editor.store";
+import { mergeSplitSourceEdit } from "../lib/use-split-source-edit";
 import { EditorBridge } from "@/features/editor/components/editor-bridge";
 import { EditorWorkspace } from "@/features/editor/components/editor-workspace";
 import { RichDocumentSessionHost } from "@/features/editor/components/rich-document-session-host";
@@ -164,3 +165,26 @@ it("大文档第二次输入尚未保存时保留关窗保护", async () => {
   expect(disk.endsWith("AB")).toBe(true);
   expect(updateDirtyState).toHaveBeenLastCalledWith(false);
 });
+it("两栏修改重叠时不覆盖任一版本", () => {
+  expect(mergeSplitSourceEdit("abc", "aXc", "aYc")).toBeNull();
+  expect(mergeSplitSourceEdit("abc", "Axbc", "abYc")).toBe("AxbYc");
+});
+
+it.each([300, 1000])(
+  "左侧富文本输入后 %i ms 在右侧源码编辑另一处，两处改动都应保留",
+  async (delay) => {
+    const { enter, live } = await mountEditor(true);
+    enter("A");
+    await tick(delay);
+    // 右侧仅在开头增加 B，不能使左侧末尾的 A 消失。
+    act(() => source().focus());
+    fireEvent.change(source(), { target: { value: "B" + source().value } });
+    await tick(2500);
+    const markers = (text: string) => text.replace(/[^AB]/g, "");
+    expect({
+      rich: markers(live()),
+      source: markers(source().value),
+      disk: markers(disk),
+    }).toEqual({ rich: "BA", source: "BA", disk: "BA" });
+  },
+);
