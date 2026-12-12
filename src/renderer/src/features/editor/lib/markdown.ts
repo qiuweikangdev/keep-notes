@@ -2350,36 +2350,80 @@ function matchMarkdownLines(before: string[], after: string[]) {
   return mapping;
 }
 
-function restoreLiteralMarkdownEscapes(
+// BlockNote 的行内模型没有图片节点。记录被解析器省略的源码及其在可见正文中的边界。
+function projectInlineSource(text: string) {
+  const missing: Array<{ offset: number; value: string }> = [];
+  let plain = "";
+  let cursor = 0;
+  for (const match of text.matchAll(
+    /!\[(?:\\.|[^[\]\\])*\]\((?:\\.|[^()\\]|\([^()]*\))*\)|\\([!*_#~+\-[\]>])/gu,
+  )) {
+    plain += text.slice(cursor, match.index);
+    missing.push({ offset: plain.length, value: match[1] ? "\\" : match[0] });
+    plain += match[1] ?? "";
+    cursor = match.index + match[0].length;
+  }
+  return { plain: plain + text.slice(cursor), missing };
+}
+
+function restoreInlineSource(
   source: string,
   baseline: string,
   edited: string,
 ): [string, string] {
-  if (!/\\[!*_#~+\-[\]>]/u.test(source)) return [baseline, edited];
+  if (!/!\[|\\[!*_#~+\-[\]>]/u.test(source)) return [baseline, edited];
   const lines = splitMarkdownLines(source);
   const fenced = getMarkdownFenceState(lines);
   const originals = lines.filter((line) => line.text.trim());
-  const plain = lines.flatMap((line, index) => {
+  const projections = lines.flatMap((line, index) => {
     if (!line.text.trim()) return [];
-    if (fenced[index]) return [line.text];
-    return [line.text.replace(/\\([!*_#~+\-[\]>])/gu, "$1")];
+    if (fenced[index]) return [{ plain: line.text, missing: [] }];
+    return [projectInlineSource(line.text)];
   });
   const baselineLines = splitMarkdownLines(baseline);
   const originalBlocks = baselineLines.filter((line) => line.text.trim());
   const before = originalBlocks.map((line) => line.text);
   const result = splitMarkdownLines(edited);
   const after = result.filter((line) => line.text.trim());
-  const sourceToBaseline = matchMarkdownLines(plain, before);
+  const sourceToBaseline = matchMarkdownLines(
+    projections.map((row) => row.plain),
+    before,
+  );
   const baselineToResult = matchMarkdownLines(
     before,
     after.map((line) => line.text),
   );
-  // 仅还原在解析时丢掉的转义；用户真正改写、删除或移动的行不按文本全局替换。
+  const unchangedTargets = new Set(baselineToResult.values());
+  // 仅还原在解析时丢掉的语法；用户真正改写、删除或移动的行不按文本全局替换。
   for (const [index, baselineIndex] of sourceToBaseline) {
-    if (plain[index] === originals[index].text) continue;
+    const { plain, missing } = projections[index];
+    if (!missing.length) continue;
     originalBlocks[baselineIndex].text = originals[index].text;
     const target = baselineToResult.get(baselineIndex);
-    if (target !== undefined) after[target].text = originals[index].text;
+    if (target !== undefined) {
+      after[target].text = originals[index].text;
+      continue;
+    }
+    // 同段输入时仅映射仍有相邻文字的图片位置，整段删除或跨段替换不复活旧图片。
+    if (
+      before.length !== after.length ||
+      unchangedTargets.has(baselineIndex) ||
+      !missing.some((item) => item.value.startsWith("!["))
+    )
+      continue;
+    const row = after[baselineIndex];
+    const map = createSourceBoundaryMap(plain, row.text);
+    if (!map) continue;
+    for (const { offset, value } of missing.toReversed()) {
+      if (!value.startsWith("![")) continue;
+      const start = map.left[offset];
+      const end = map.right[offset];
+      const leftSurvives = offset > 0 && map.right[offset - 1] < start;
+      const rightSurvives = offset < plain.length && map.left[offset + 1] > end;
+      if (!leftSurvives && !rightSurvives) continue;
+      const insertAt = leftSurvives ? start : end;
+      row.text = row.text.slice(0, insertAt) + value + row.text.slice(insertAt);
+    }
   }
   const join = (rows: MarkdownLine[]) =>
     rows.map((line) => line.text + line.ending).join("");
@@ -2393,11 +2437,7 @@ export function preserveMarkdownSource(
 ): string {
   if (baseline !== edited) {
     // 先为语义校验还原字面量，否则有损导出的标题、列表等会被误认为用户意图。
-    [baseline, edited] = restoreLiteralMarkdownEscapes(
-      source,
-      baseline,
-      edited,
-    );
+    [baseline, edited] = restoreInlineSource(source, baseline, edited);
   }
   const repairedTableBoundarySource =
     repairSerializedTableBoundarySource(source, baseline) ?? source;

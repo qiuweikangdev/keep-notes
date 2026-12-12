@@ -8,6 +8,42 @@ import {
 } from "./markdown";
 
 describe("inline Markdown source metadata", () => {
+  it.each([5200, 5400])(
+    "keeps repeated image paragraphs across the diff limit (%i)",
+    async (count) => {
+      const source =
+        "A ![a](a.png) B\n\nA ![b](b.png) B\n\n" +
+        "x".repeat(count) +
+        "\n\nOld\n";
+      const editor = BlockNoteEditor.create({ schema: editorSchema });
+      editor.replaceBlocks(
+        editor.document,
+        await parseMarkdown(editor, source),
+      );
+      const baseline = await serializeMarkdown(editor, editor.document);
+      editor.updateBlock(editor.document[3], { content: "New" });
+      const saved = preserveMarkdownSource(
+        source,
+        baseline,
+        await serializeMarkdown(editor, editor.document),
+      );
+      expect(saved).toBe(source.replace("Old", "New"));
+    },
+  );
+
+  it("preserves a hidden inline image while editing adjacent text in a large file", async () => {
+    const source = "A ![a](a.png) B\n\n" + "x".repeat(5400) + "\n";
+    const editor = BlockNoteEditor.create({ schema: editorSchema });
+    editor.replaceBlocks(editor.document, await parseMarkdown(editor, source));
+    const baseline = await serializeMarkdown(editor, editor.document);
+    editor.updateBlock(editor.document[0], { content: "A  B!" });
+    const saved = preserveMarkdownSource(
+      source,
+      baseline,
+      await serializeMarkdown(editor, editor.document),
+    );
+    expect(saved).toBe(source.replace(" B", " B!"));
+  });
   it.each(["\\# demo", "\\*demo\\*", "\\- demo", "\\[link\\](file.md)"])(
     "preserves escaped syntax while editing another paragraph: %s",
     async (literal) => {
