@@ -35,7 +35,7 @@ describe("structured Markdown quotes", () => {
         view.someProp("handleKeyDown", (handler) => handler(view, event));
         expect(editor.document[0].type).toBe("quote");
       } finally {
-        editor._tiptapEditor.destroy();
+        editor.unmount();
       }
     },
   );

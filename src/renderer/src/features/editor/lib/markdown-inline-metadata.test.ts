@@ -8,6 +8,37 @@ import {
 } from "./markdown";
 
 describe("inline Markdown source metadata", () => {
+  it("keeps escaped prose, inline examples and quoted diff lines during the same edit", async () => {
+    const source = [
+      "# Examples",
+      "> [Example](https://example.org)",
+      "\\# demo",
+      "\\*demo\\*",
+      "`![demo](a.png)`",
+      "`<br />`",
+      "> Intro\n>\n> ```diff\n> + new\n> - old\n> * test\n> ```",
+      "Old\n",
+    ].join("\n\n");
+    const editor = BlockNoteEditor.create({ schema: editorSchema });
+    editor.replaceBlocks(editor.document, await parseMarkdown(editor, source));
+    const baseline = await serializeMarkdown(editor, editor.document);
+    editor.updateBlock(editor.document[7], { content: "Oldz" });
+    const saved = preserveMarkdownSource(
+      source,
+      baseline,
+      await serializeMarkdown(editor, editor.document),
+    );
+    expect(saved).toBe(source.replace("Old", "Oldz"));
+    const fresh = BlockNoteEditor.create({ schema: editorSchema });
+    const reopened = await parseMarkdown(fresh, saved);
+    expect(reopened[2].type).toBe("paragraph");
+    expect(reopened[4].content).toMatchObject([
+      { text: "![demo](a.png)", styles: { code: true } },
+    ]);
+    expect(reopened[6].children[0].content).toMatchObject([
+      { text: "+ new\n- old\n* test" },
+    ]);
+  });
   it.each(["List<T>", "a<b", "List`<T>`", "<span>demo</span>"])(
     "keeps heading and list structure around %s",
     async (value) => {

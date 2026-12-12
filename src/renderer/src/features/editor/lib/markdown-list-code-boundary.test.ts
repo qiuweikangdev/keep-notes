@@ -46,11 +46,11 @@ describe("list and code block boundaries", () => {
     "preserves indented code starting with %j on an unrelated edit",
     async (prefix) => {
       const editor = BlockNoteEditor.create({ schema: editorSchema });
-      const source =
+      const indentedSource =
         prefix + "const x = 1;\n" + prefix + "  <div> & *demo*\n\nOld\n";
       editor.replaceBlocks(
         editor.document,
-        await parseMarkdown(editor, source),
+        await parseMarkdown(editor, indentedSource),
       );
       expect(editor.document[0]).toMatchObject({
         type: "codeBlock",
@@ -59,11 +59,11 @@ describe("list and code block boundaries", () => {
       const baseline = await serializeMarkdown(editor, editor.document);
       editor.updateBlock(editor.document[1], { content: "New" });
       const saved = preserveMarkdownSource(
-        source,
+        indentedSource,
         baseline,
         await serializeMarkdown(editor, editor.document),
       );
-      expect(saved).toBe(source.replace("Old", "New"));
+      expect(saved).toBe(indentedSource.replace("Old", "New"));
       expect((await parseMarkdown(editor, saved))[0].content).toEqual(
         editor.document[0].content,
       );

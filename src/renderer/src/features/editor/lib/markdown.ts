@@ -2423,6 +2423,10 @@ function projectInlineSource(text: string) {
   return { plain: plain + text.slice(cursor), missing };
 }
 
+function joinMarkdownLines(rows: MarkdownLine[]) {
+  return rows.map((line) => line.text + line.ending).join("");
+}
+
 function restoreInlineSource(
   source: string,
   baseline: string,
@@ -2482,9 +2486,7 @@ function restoreInlineSource(
       row.text = row.text.slice(0, insertAt) + value + row.text.slice(insertAt);
     }
   }
-  const join = (rows: MarkdownLine[]) =>
-    rows.map((line) => line.text + line.ending).join("");
-  return [join(baselineLines), join(result)];
+  return [joinMarkdownLines(baselineLines), joinMarkdownLines(result)];
 }
 
 export function preserveMarkdownSource(
