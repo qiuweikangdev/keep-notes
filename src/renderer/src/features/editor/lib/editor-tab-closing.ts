@@ -1,4 +1,4 @@
-import { useEditorStore } from "@/store/editor.store";
+import { useEditorStore, type EditorTab } from "@/store/editor.store";
 import { CodeResult } from "@/types";
 import { editorSaveCoordinator, flushEditorChange } from "./editor-runtime";
 
@@ -16,18 +16,28 @@ async function performCloseEditorTab(
   tabId: string,
 ): Promise<boolean> {
   try {
+    const original = getTab(groupId, tabId);
+    if (!original) return true;
+    let path = original.filePath;
+    // 标签可能被复用。每次异步等待后都要确认仍是发起关闭的文档，只有本次另存为可以切换路径。
+    const matchesTarget = (tab: EditorTab) =>
+      tab.filePath === path &&
+      tab.pendingFilePath === original.pendingFilePath &&
+      tab.documentId === original.documentId;
+
     // 富文本可能仍停留在延迟序列化阶段，任何关闭入口都必须先获取最新快照。
     await flushEditorChange(groupId, tabId);
     const tab = getTab(groupId, tabId);
-    if (!tab) return true;
+    if (!tab || !matchesTarget(tab)) return !tab;
 
-    let path = tab.filePath;
     let savedContent: string | undefined;
     if (!path && tab.isDirty) {
       const closeAction = await window.electronAPI.confirmCloseUntitled(
         tab.temporaryTitle ?? undefined,
       );
       if (closeAction === "cancel") return false;
+      const confirmed = getTab(groupId, tabId);
+      if (!confirmed || !matchesTarget(confirmed)) return !confirmed;
       if (closeAction === "discard") {
         useEditorStore.getState().removeTab(groupId, tabId);
         return true;
@@ -35,7 +45,7 @@ async function performCloseEditorTab(
       // 对话框等待期间也可能收到浮窗编辑，另存为必须重新读取最新快照。
       await flushEditorChange(groupId, tabId);
       const snapshot = getTab(groupId, tabId);
-      if (!snapshot) return true;
+      if (!snapshot || !matchesTarget(snapshot)) return !snapshot;
       const result = snapshot.temporaryTitle
         ? await window.electronAPI.saveAs(
             snapshot.content,
@@ -43,7 +53,8 @@ async function performCloseEditorTab(
           )
         : await window.electronAPI.saveAs(snapshot.content);
       if (result.code !== CodeResult.Success || !result.data) return false;
-      if (!getTab(groupId, tabId)) return true;
+      const saved = getTab(groupId, tabId);
+      if (!saved || !matchesTarget(saved)) return !saved;
       path = result.data.filePath;
       savedContent = snapshot.content;
       useEditorStore.getState().setTabFilePath(groupId, tabId, path);
@@ -54,7 +65,7 @@ async function performCloseEditorTab(
       while (true) {
         await flushEditorChange(groupId, tabId);
         const snapshot = getTab(groupId, tabId);
-        if (!snapshot) return true;
+        if (!snapshot || !matchesTarget(snapshot)) return !snapshot;
         if (
           snapshot.content !== savedContent &&
           (snapshot.isDirty ||
@@ -64,9 +75,11 @@ async function performCloseEditorTab(
           editorSaveCoordinator.schedule(path, snapshot.content);
         }
         if (!(await editorSaveCoordinator.flush(path))) return false;
+        const written = getTab(groupId, tabId);
+        if (!written || !matchesTarget(written)) return !written;
         await flushEditorChange(groupId, tabId);
         const latest = getTab(groupId, tabId);
-        if (!latest) return true;
+        if (!latest || !matchesTarget(latest)) return !latest;
         if (
           latest.content === snapshot.content &&
           (!editorSaveCoordinator.hasPending(path) ||

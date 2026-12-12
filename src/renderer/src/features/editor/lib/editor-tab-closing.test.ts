@@ -21,6 +21,7 @@ function seedTab(filePath: string | null, content: string): void {
             ...group.tabs[0],
             id: "tab-close",
             filePath,
+            pendingFilePath: null,
             content,
             isDirty: true,
             saveStatus: "dirty",
@@ -88,6 +89,91 @@ describe("closeEditorTab", () => {
     expect(useEditorStore.getState().panelGroups[0]?.tabs).toHaveLength(0);
     unregister();
   });
+
+  it.each(["loading", "ready"])(
+    "does not close or write a replacement document while saving the old tab (%s)",
+    async (phase) => {
+      seedTab("C:/notes/close.md", "Old document");
+      const state = useEditorStore.getState();
+      const group = state.activeGroupId;
+      let finish!: () => void;
+      writeFile.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const closing = closeEditorTab(group, "tab-close");
+      await vi.waitFor(() => expect(writeFile).toHaveBeenCalledOnce());
+      state.beginTabLoad(group, "tab-close", "C:/notes/other.md");
+      if (phase === "ready") {
+        state.completeTabLoad(
+          group,
+          "tab-close",
+          "C:/notes/other.md",
+          "New document",
+        );
+      }
+      finish();
+      const closed = await closing;
+      expect(writeFile.mock.calls).toEqual([
+        ["C:/notes/close.md", "Old document"],
+      ]);
+      expect(closed).toBe(false);
+      expect(useEditorStore.getState().panelGroups[0].tabs[0]).toMatchObject({
+        loadStatus: phase,
+        content: phase === "ready" ? "New document" : "Old document",
+      });
+    },
+  );
+
+  it.each(["initial flush", "discard", "save as"])(
+    "preserves a replacement file opened during %s",
+    async (stage) => {
+      seedTab(null, "Draft");
+      const state = useEditorStore.getState();
+      const group = state.activeGroupId;
+      const replace = () => {
+        state.beginTabLoad(group, "tab-close", "C:/notes/other.md");
+        state.completeTabLoad(
+          group,
+          "tab-close",
+          "C:/notes/other.md",
+          "New document",
+        );
+      };
+      const unregister = registerEditorChangeFlusher(
+        group,
+        "tab-close",
+        async () => {
+          if (stage === "initial flush") replace();
+        },
+      );
+      if (stage === "discard")
+        confirmCloseUntitled.mockImplementationOnce(async () => {
+          replace();
+          return "discard";
+        });
+      if (stage === "save as")
+        saveAs.mockImplementationOnce(async () => {
+          replace();
+          return {
+            code: CodeResult.Success,
+            data: { filePath: "C:/notes/saved-draft.md" },
+          };
+        });
+      try {
+        await expect(closeEditorTab(group, "tab-close")).resolves.toBe(false);
+        expect(useEditorStore.getState().panelGroups[0].tabs[0]).toMatchObject({
+          filePath: "C:/notes/other.md",
+          content: "New document",
+        });
+        expect(writeFile).not.toHaveBeenCalled();
+      } finally {
+        unregister();
+      }
+    },
+  );
 
   it("keeps an untitled dirty tab when Save As is cancelled", async () => {
     seedTab(null, "# Draft");
