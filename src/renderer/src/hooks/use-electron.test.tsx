@@ -305,6 +305,46 @@ describe("useElectron file reuse", () => {
     });
   });
 
+  it("ignores expired reads even when the latest request goes back to the same file", async () => {
+    setupOpenFileTab("original.md", "original", "source");
+    const first = createDeferred<string>();
+    const middle = createDeferred<string>();
+    const latest = createDeferred<string>();
+    readFile
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(middle.promise)
+      .mockReturnValueOnce(latest.promise);
+    const { result } = renderHook(() => useElectron());
+    const open = async (path: string, count: number) => {
+      const loading = result.current.openFile(path);
+      await waitFor(() => expect(readFile).toHaveBeenCalledTimes(count));
+      return { loading };
+    };
+    const a = await open("repeat-a.md", 1);
+    const b = await open("repeat-b.md", 2);
+    const newest = await open("repeat-a.md", 3);
+    first.resolve("expired");
+    middle.resolve("expired B");
+    await act(async () => {
+      await Promise.all([a.loading, b.loading]);
+    });
+    const pending = useEditorStore.getState().panelGroups[0].tabs[0];
+    const selected = useTreeStore.getState().selectedKey;
+    latest.resolve("latest A");
+    await act(() => newest.loading);
+    expect(pending).toMatchObject({
+      pendingFilePath: "repeat-a.md",
+      loadStatus: "loading",
+      errorMessage: null,
+    });
+    expect(selected).toBe("repeat-a.md");
+    expect(useEditorStore.getState().panelGroups[0].tabs[0]).toMatchObject({
+      filePath: "repeat-a.md",
+      content: "latest A",
+      loadStatus: "ready",
+    });
+  });
+
   it("opens an externally requested file in a new tab", async () => {
     const previousPath = "C:/notes/current.md";
     const targetPath = "C:/outside/external.md";

@@ -66,11 +66,8 @@ export function createFileOpenController(options: FileOpenControllerOptions) {
         }
         const content = await options.read(request.path);
 
-        // 读取期间标签可能已经切换文件，过期结果必须静默丢弃。
-        if (!session.isCurrent(token)) {
-          request.onError?.(new Error("expired"));
-          return;
-        }
+        // A → B → A 时旧请求和最新请求路径相同，不能用旧请求的错误回调清掉新加载状态。
+        if (!session.isCurrent(token)) return;
 
         // 缓存命中后标签已经可编辑，读请求仍有效不代表缓存版本仍是最新版本。
         if (
@@ -83,10 +80,7 @@ export function createFileOpenController(options: FileOpenControllerOptions) {
           request.onSuccess(content);
         }
       } catch (error) {
-        if (!session.isCurrent(token)) {
-          request.onError?.(new Error("expired"));
-          return;
-        }
+        if (!session.isCurrent(token)) return;
         request.onError?.(
           error instanceof Error ? error : new Error(String(error)),
         );
