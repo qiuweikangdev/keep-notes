@@ -103,6 +103,38 @@ afterEach(() => {
 });
 
 describe("EditorWorkspace split rich editor mount", () => {
+  it("bounds long parse errors without hiding the preserved Markdown source", () => {
+    const parseErrorMessage = "解析失败\n" + "x".repeat(1000);
+    useEditorStore.setState({
+      panelGroups: [
+        {
+          id: "group-1",
+          activeTabId: "tab-1",
+          direction: "horizontal",
+          tabs: [
+            {
+              ...createTab("tab-1", "broken.md", "# 原始内容"),
+              mode: "source",
+              parseErrorMessage,
+            },
+          ],
+        },
+      ],
+    });
+    render(<EditorWorkspace groupId="group-1" tabId="tab-1" />);
+    const banner = screen.getByRole("status");
+    expect(banner).toHaveClass(
+      "max-h-[35%]",
+      "overflow-y-auto",
+      "[overflow-wrap:anywhere]",
+      "select-text",
+    );
+    expect(banner.textContent).toContain(parseErrorMessage);
+    expect(screen.getByRole("textbox", { name: "Markdown 源码" })).toHaveValue(
+      "# 原始内容",
+    );
+  });
+
   it("syncs source edits to an unnamed split without scheduling a disk save", () => {
     const source = {
       ...createTab("tab-1", "large.md", "# Draft"),

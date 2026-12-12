@@ -624,7 +624,7 @@ export function EditorWorkspace({
             {tabParseErrorMessage ? (
               <div
                 role="status"
-                className="border-b border-[var(--border-color)] bg-[color-mix(in_srgb,var(--danger-color)_8%,var(--bg-primary))] px-4 py-2 text-xs text-[var(--danger-color)]"
+                className="max-h-[35%] shrink-0 overflow-y-auto overscroll-contain select-text whitespace-pre-wrap [overflow-wrap:anywhere] border-b border-[var(--border-color)] bg-[color-mix(in_srgb,var(--danger-color)_8%,var(--bg-primary))] px-4 py-2 text-xs text-[var(--danger-color)]"
               >
                 {tabParseErrorMessage}
                 。已保留完整源码，请修正后重试富文本模式。

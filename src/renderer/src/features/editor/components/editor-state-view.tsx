@@ -15,17 +15,26 @@ export function EditorStateView({
 }: EditorStateViewProps) {
   if (status === "error") {
     return (
-      <div className="flex h-full items-center justify-center p-8" role="alert">
-        <div className="max-w-sm text-center">
-          <AlertCircle className="mx-auto mb-3 h-6 w-6 text-red-500" />
-          <p className="text-sm font-medium text-[var(--text-primary)]">
+      <div
+        className="flex h-full min-h-0 min-w-0 flex-col overflow-y-auto overscroll-contain p-4"
+        role="alert"
+      >
+        {/* 高度不足时自动外边距归零，首行和重试按钮都可滚动到。 */}
+        <div className="m-auto w-full min-w-0 max-w-sm shrink-0 text-center [overflow-wrap:anywhere]">
+          <AlertCircle
+            aria-hidden="true"
+            className="mx-auto mb-3 h-6 w-6 text-[var(--danger-color)]"
+          />
+          <p className="select-text text-sm font-medium text-[var(--text-primary)]">
             无法打开 {fileName}
           </p>
-          <p className="mt-1 text-xs text-[var(--text-muted)]">{message}</p>
+          <p className="mt-1 select-text whitespace-pre-wrap text-xs text-[var(--text-secondary)]">
+            {message}
+          </p>
           {onRetry ? (
             <button
               type="button"
-              className="mt-4 rounded-md border border-[var(--border-color)] px-3 py-1.5 text-xs"
+              className="mt-4 rounded-md border border-[var(--border-color)] px-3 py-1.5 text-xs text-[var(--text-primary)] hover:bg-[var(--button-hover-bg)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-color)]"
               onClick={onRetry}
             >
               重试加载
@@ -37,9 +46,12 @@ export function EditorStateView({
   }
 
   return (
-    <div className="flex h-full items-center justify-center text-center">
-      <div>
-        <FileText className="mx-auto mb-3 h-7 w-7 text-[var(--text-muted)]" />
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-y-auto p-4 text-center">
+      <div className="m-auto shrink-0 [overflow-wrap:anywhere]">
+        <FileText
+          aria-hidden="true"
+          className="mx-auto mb-3 h-7 w-7 text-[var(--text-muted)]"
+        />
         <p className="text-sm text-[var(--text-secondary)]">没有打开的文件</p>
         <p className="mt-1 text-xs text-[var(--text-muted)]">
           从文件树选择 Markdown 文件开始编辑
