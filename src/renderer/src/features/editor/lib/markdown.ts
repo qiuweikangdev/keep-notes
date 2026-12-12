@@ -2310,10 +2310,14 @@ function restoreUnchangedInlineSourceMetadata(
       continue;
     // 仅恢复可唯一定位且正文没有改动的区块；用户删除或改写区块时不复活旧内容。
     const match = editedIndex.get(region.signature);
+    const original = baselineIndex.get(region.signature);
     if (
       !sourceIndex.get(region.signature) ||
-      !baselineIndex.get(region.signature) ||
-      !match
+      !original ||
+      !match ||
+      // 忽略图片的签名只能用于定位；换图和改名即使没有改变正文也属于真实编辑。
+      getMarkdownSemanticSignature(original.text) !==
+        getMarkdownSemanticSignature(match.text)
     )
       continue;
     replacements.push({

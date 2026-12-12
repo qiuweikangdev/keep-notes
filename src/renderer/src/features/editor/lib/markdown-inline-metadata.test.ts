@@ -8,6 +8,26 @@ import {
 } from "./markdown";
 
 describe("inline Markdown source metadata", () => {
+  it.each([{ url: "new.png" }, { name: "updated" }])(
+    "persists changes to a single image %j",
+    async (props) => {
+      const source = "![alt](orig.png)\n";
+      const editor = BlockNoteEditor.create({ schema: editorSchema });
+      editor.replaceBlocks(
+        editor.document,
+        await parseMarkdown(editor, source),
+      );
+      const baseline = await serializeMarkdown(editor, editor.document);
+      editor.updateBlock(editor.document[0], { type: "image", props });
+      const edited = await serializeMarkdown(editor, editor.document);
+      const saved = preserveMarkdownSource(source, baseline, edited);
+      expect(saved).toBe(edited);
+      expect((await parseMarkdown(editor, saved))[0]).toMatchObject({
+        type: "image",
+        props,
+      });
+    },
+  );
   it.each([5200, 5400])(
     "keeps repeated image paragraphs across the diff limit (%i)",
     async (count) => {
