@@ -1,3 +1,5 @@
+import { foldedRanges, unfoldEffect } from "@codemirror/language";
+import { type StateEffect } from "@codemirror/state";
 import { EditorView as CodeMirrorView } from "@codemirror/view";
 
 interface EditorCodeViewportContainer {
@@ -43,6 +45,32 @@ function findCodeMirrorView(block: HTMLElement): CodeMirrorView | null {
   } catch {
     return null;
   }
+}
+
+export function revealEditorCodeMatch(
+  block: HTMLElement,
+  from: number,
+  to: number,
+): boolean {
+  const view = findCodeMirrorView(block);
+  if (
+    !view ||
+    !Number.isInteger(from) ||
+    !Number.isInteger(to) ||
+    from < 0 ||
+    to <= from ||
+    to > view.state.doc.length
+  )
+    return false;
+  // 按代码块的文档偏移展开所有覆盖命中的折叠，保留其余折叠和查找框焦点。
+  const effects: StateEffect<unknown>[] = [];
+  foldedRanges(view.state).between(from, to, (start, end) => {
+    if (start < to && end > from)
+      effects.push(unfoldEffect.of({ from: start, to: end }));
+  });
+  effects.push(CodeMirrorView.scrollIntoView(from, { y: "center" }));
+  view.dispatch({ effects });
+  return true;
 }
 
 function readCodeMirrorLineTop(view: CodeMirrorView, lineNumber: number) {

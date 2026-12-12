@@ -1,4 +1,5 @@
 import { BlockNoteEditor } from "@blocknote/core";
+import { codeFolding, foldEffect, foldedRanges } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createEditorCodeLineTarget,
   readEditorCodeViewportAnchor,
+  revealEditorCodeMatch,
 } from "./editor-code-viewport";
 import { editorSchema } from "./blocknote-schema";
 
@@ -58,6 +60,34 @@ describe("editor code viewport", () => {
       createEditorCodeLineTarget(block, 2)?.getBoundingClientRect().top,
     ).toBe(80);
 
+    view.destroy();
+  });
+
+  it("reveals a search hit inside nested folds without touching focus or selection", () => {
+    const block = document.createElement("div");
+    const input = document.createElement("input");
+    document.body.append(block, input);
+    const doc =
+      "class A {\n  m() {\n    hit()\n  }\n}\nfunction b(){\n  next()\n}";
+    const view = new EditorView({
+      parent: block,
+      doc,
+      extensions: [codeFolding()],
+    });
+    const line = (n: number) => view.state.doc.line(n);
+    const fold = (start: number, end: number) =>
+      foldEffect.of({ from: line(start).to, to: line(end).to });
+    view.dispatch({ effects: [fold(1, 5), fold(2, 4), fold(6, 8)] });
+    input.focus();
+    const selection = view.state.selection;
+    const from = doc.indexOf("hit");
+    expect(revealEditorCodeMatch(block, from, from + 3)).toBe(true);
+    expect(foldedRanges(view.state).size).toBe(1);
+    expect(foldedRanges(view.state).iter().from).toBe(line(6).to);
+    expect(view.state.doc.toString()).toBe(doc);
+    expect(view.state.selection.eq(selection)).toBe(true);
+    expect(document.activeElement).toBe(input);
+    expect(revealEditorCodeMatch(block, 0, doc.length + 1)).toBe(false);
     view.destroy();
   });
 
