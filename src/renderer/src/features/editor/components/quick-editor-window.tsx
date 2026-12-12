@@ -289,6 +289,7 @@ export function QuickEditorWindow() {
   const [diffState, setDiffState] = useState<QuickEditorDiffState | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>("rich");
+  const [richLoadFailed, setRichLoadFailed] = useState(false);
   const [sourceMarkdown, setSourceMarkdown] = useState("");
   const [hasMoreActionsHeight, setHasMoreActionsHeight] = useState(
     () => window.innerHeight > QUICK_EDITOR_MORE_ACTIONS_MIN_HEIGHT,
@@ -1409,6 +1410,7 @@ export function QuickEditorWindow() {
     const sourceContent = sourceMarkdownRef.current;
     // 源码未编辑时复用原富文本文档，避免仅切换模式就生成整篇替换的撤销记录。
     if (sourceContent === sourceModeRichSnapshotRef.current) {
+      setRichLoadFailed(false);
       setEditorMode("rich");
       return;
     }
@@ -1420,9 +1422,12 @@ export function QuickEditorWindow() {
       lastSyncedContentRef.current = sourceContent;
       serializedBaselineRef.current = baseline;
       editor.replaceBlocks(editor.document, blocks);
+      setRichLoadFailed(false);
       setEditorMode("rich");
     } catch {
-      // 源码暂时无法解析时保留源码模式和内容，避免切换过程丢失用户输入。
+      // 只提示当前版本的失败，重试时仍从源码输入框读取最新内容。
+      if (revision !== syncRevisionRef.current) return;
+      setRichLoadFailed(true);
     }
   }, [
     closeFindWidget,
@@ -1552,6 +1557,24 @@ export function QuickEditorWindow() {
             onClick={() => void handleSave()}
           >
             重试保存
+          </button>
+        </div>
+      ) : null}
+
+      {richLoadFailed && !editorIsHidden ? (
+        <div
+          role="alert"
+          className="flex shrink-0 items-center gap-2 bg-[var(--bg-secondary)] px-3 py-2 text-xs text-[var(--text-primary)]"
+        >
+          <span className="min-w-0 flex-1 break-words">
+            富文本加载失败，已保留 Markdown 源码。
+          </span>
+          <button
+            type="button"
+            className="shrink-0 rounded px-2 py-1 hover:bg-[var(--hover-bg)] focus-visible:outline focus-visible:outline-2"
+            onClick={() => void handleToggleEditorMode()}
+          >
+            重试富文本
           </button>
         </div>
       ) : null}

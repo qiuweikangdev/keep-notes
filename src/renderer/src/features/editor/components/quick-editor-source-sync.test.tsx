@@ -10,7 +10,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { QuickEditorWindowContent } from "@shared/types";
 import { QuickEditorWindow } from "./quick-editor-window";
 
-const gate = vi.hoisted(() => ({ remoteReady: null as Promise<void> | null }));
+const gate = vi.hoisted(() => ({
+  remoteReady: null as Promise<void> | null,
+  rejectParseFor: null as string | null,
+}));
 vi.mock("../lib/markdown", async (importOriginal) => {
   const original = await importOriginal<typeof import("../lib/markdown")>();
   return {
@@ -19,6 +22,7 @@ vi.mock("../lib/markdown", async (importOriginal) => {
       ...args: Parameters<typeof original.parseMarkdown>
     ) => {
       if (args[1] === "REMOTE" && gate.remoteReady) await gate.remoteReady;
+      if (args[1] === gate.rejectParseFor) throw new Error("parse failed");
       return original.parseMarkdown(...args);
     },
   };
@@ -33,6 +37,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   gate.remoteReady = null;
+  gate.rejectParseFor = null;
   Reflect.deleteProperty(document, "elementsFromPoint");
 });
 
@@ -71,6 +76,40 @@ async function renderSource() {
   const input = await screen.findByRole("textbox", { name: "Markdown 源码" });
   return { input, source, receive, sync };
 }
+
+it("keeps source edits visible after a failed mode switch and retries the latest content", async () => {
+  const { input, source, sync } = await renderSource();
+  gate.rejectParseFor = "BROKEN";
+  fireEvent.change(input, { target: { value: "BROKEN" } });
+  fireEvent.click(screen.getByRole("button", { name: "切换模式" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "已保留 Markdown 源码",
+  );
+  expect(input).toHaveValue("BROKEN");
+  fireEvent.change(input, { target: { value: "REPAIRED" } });
+  expect(sync).toHaveBeenLastCalledWith({ content: "REPAIRED", source });
+  fireEvent.click(screen.getByRole("button", { name: "重试富文本" }));
+  await waitFor(() => expect(input).not.toBeInTheDocument());
+  expect(screen.getByText("REPAIRED")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("ignores a failed mode switch after a newer source edit", async () => {
+  const { input } = await renderSource();
+  let release!: () => void;
+  gate.remoteReady = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  gate.rejectParseFor = "REMOTE";
+  fireEvent.change(input, { target: { value: "REMOTE" } });
+  fireEvent.click(screen.getByRole("button", { name: "切换模式" }));
+  fireEvent.change(input, { target: { value: "LOCAL NEWER" } });
+  await act(async () => {
+    release();
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(input).toHaveValue("LOCAL NEWER");
+});
 
 it("retains newer source input while an older remote update is parsing", async () => {
   const { input, source, receive, sync } = await renderSource();
