@@ -252,6 +252,12 @@ export function QuickEditorWindow() {
   const lastSyncedContentRef = useRef<string | null>(null);
   const serializedBaselineRef = useRef<string | null>(null);
   const syncRevisionRef = useRef(0);
+  const mountedRef = useRef(false);
+  const isCurrentRevision = useCallback(
+    (revision: number) =>
+      mountedRef.current && revision === syncRevisionRef.current,
+    [],
+  );
   const editorRef = useRef<CoreBlockNoteEditor | null>(null);
   const sourceEditorRef = useRef<HTMLTextAreaElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -573,7 +579,7 @@ export function QuickEditorWindow() {
     if (!source) return;
 
     void serializeMarkdown(editor, editor.document).then((serialized) => {
-      if (revision !== syncRevisionRef.current) {
+      if (!isCurrentRevision(revision)) {
         return;
       }
 
@@ -590,7 +596,7 @@ export function QuickEditorWindow() {
 
       window.electronAPI.syncQuickEditorContent({ content, source });
     });
-  }, [editor, editorMode]);
+  }, [editor, editorMode, isCurrentRevision]);
 
   useEffect(
     () =>
@@ -628,9 +634,9 @@ export function QuickEditorWindow() {
   const loadRichSnapshot = useCallback(
     async (content: string, revision: number, resetHistory: boolean) => {
       const blocks = await parseMarkdown(editor, content);
-      if (revision !== syncRevisionRef.current) return;
+      if (!isCurrentRevision(revision)) return;
       const baseline = await serializeMarkdown(editor, blocks);
-      if (revision !== syncRevisionRef.current) return;
+      if (!isCurrentRevision(revision)) return;
 
       applyingSnapshotRef.current = true;
       try {
@@ -653,7 +659,7 @@ export function QuickEditorWindow() {
       pendingMarkdownRef.current = null;
       setRichLoadFailed(false);
     },
-    [editor],
+    [editor, isCurrentRevision],
   );
 
   const applyIncomingContent = useCallback(
@@ -671,7 +677,7 @@ export function QuickEditorWindow() {
       try {
         await loadRichSnapshot(content, revision, initial);
       } catch {
-        if (revision !== syncRevisionRef.current) return false;
+        if (!isCurrentRevision(revision)) return false;
         // 解析、建立基线或应用失败都必须展示这次收到的原文，不能复用旧文档。
         sourceModeRichSnapshotRef.current = null;
         serializedBaselineRef.current = null;
@@ -680,9 +686,9 @@ export function QuickEditorWindow() {
         setRichLoadFailed(true);
         setEditorMode("source");
       }
-      return revision === syncRevisionRef.current;
+      return isCurrentRevision(revision);
     },
-    [loadRichSnapshot, setOutlineVisibility, syncDirtyState],
+    [isCurrentRevision, loadRichSnapshot, setOutlineVisibility, syncDirtyState],
   );
 
   const handleSourceChange = useCallback(
@@ -1158,10 +1164,6 @@ export function QuickEditorWindow() {
   }, [getCurrentEditorContent, syncDirtyState]);
 
   useEffect(() => {
-    return () => window.electronAPI.updateDirtyState(false);
-  }, []);
-
-  useEffect(() => {
     if (!isCollapseStateReady || isCollapsed) return;
     const frame = window.requestAnimationFrame(() => {
       // 初始加载、模式切换与展开的延迟聚焦不能抢走用户刚打开的菜单或对话框。
@@ -1190,6 +1192,10 @@ export function QuickEditorWindow() {
   }, [editor, editorMode, isCollapsed, isCollapseStateReady]);
 
   useEffect(() => {
+    // StrictMode 会重新订阅，但 preload 缓存的初始消息只投递一次。
+    // 仅在真正卸载后忽略异步结果，重挂载时保留仍在加载的原文及脏状态。
+    mountedRef.current = true;
+    if (dirtyRef.current) window.electronAPI.updateDirtyState(true);
     const unsubscribeInitial = window.electronAPI.onQuickEditorInitialContent(
       (content) => void applyIncomingContent(content, true),
     );
@@ -1197,7 +1203,8 @@ export function QuickEditorWindow() {
       (content) => void applyIncomingContent(content),
     );
     return () => {
-      syncRevisionRef.current += 1;
+      mountedRef.current = false;
+      window.electronAPI.updateDirtyState(false);
       unsubscribeInitial();
       unsubscribeLive();
     };
@@ -1369,7 +1376,7 @@ export function QuickEditorWindow() {
     if (editorMode === "rich") {
       const revision = syncRevisionRef.current;
       const content = await getCurrentEditorContent();
-      if (revision !== syncRevisionRef.current) return;
+      if (!isCurrentRevision(revision)) return;
       sourceMarkdownRef.current = content;
       sourceModeRichSnapshotRef.current =
         pendingMarkdownRef.current === null ? content : null;
@@ -1397,15 +1404,16 @@ export function QuickEditorWindow() {
         revision,
         sourceModeRichSnapshotRef.current === null,
       );
-      if (revision !== syncRevisionRef.current) return;
+      if (!isCurrentRevision(revision)) return;
       setEditorMode("rich");
     } catch {
       // 只提示当前版本的失败，重试时仍从源码输入框读取最新内容。
-      if (revision !== syncRevisionRef.current) return;
+      if (!isCurrentRevision(revision)) return;
       setRichLoadFailed(true);
     }
   }, [
     closeFindWidget,
+    isCurrentRevision,
     loadRichSnapshot,
     editorMode,
     getCurrentEditorContent,

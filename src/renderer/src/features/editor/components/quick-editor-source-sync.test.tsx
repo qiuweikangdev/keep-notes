@@ -7,6 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { StrictMode } from "react";
 import { undoDepth } from "@tiptap/pm/history";
 import type { EditorView } from "@tiptap/pm/view";
 import type {
@@ -62,6 +63,7 @@ function renderQuickEditor(
     filePath: null,
     temporaryTitle: "草稿",
   },
+  strict = false,
 ) {
   Object.defineProperty(document, "elementsFromPoint", {
     configurable: true,
@@ -73,6 +75,7 @@ function renderQuickEditor(
     removeEventListener: vi.fn(),
   }));
   let receive!: (content: QuickEditorWindowContent) => void;
+  let delivered = false;
   const sync = vi.fn();
   const updateDirtyState = vi.fn();
   vi.stubGlobal("electronAPI", {
@@ -81,7 +84,9 @@ function renderQuickEditor(
     onQuickEditorInitialContent: (
       callback: (content: QuickEditorWindowContent) => void,
     ) => {
-      callback({ content, source });
+      // preload 首次订阅时会取走已缓存的消息，重新订阅不会重复投递。
+      if (!delivered) callback({ content, source });
+      delivered = true;
       return () => {};
     },
     onQuickEditorContentUpdated: (callback: typeof receive) => {
@@ -91,7 +96,8 @@ function renderQuickEditor(
     updateDirtyState,
     syncQuickEditorContent: sync,
   });
-  render(<QuickEditorWindow />);
+  const editor = <QuickEditorWindow />;
+  render(strict ? <StrictMode>{editor}</StrictMode> : editor);
   const bridge = window as unknown as Window & {
     __getQuickEditorContent: () => Promise<string>;
     __getNextDirtyEditor: () => Promise<CloseSaveSnapshot | null>;
@@ -106,6 +112,15 @@ async function renderSource() {
   const input = await screen.findByRole("textbox", { name: "Markdown 源码" });
   return { input, ...context };
 }
+
+it("keeps the one-shot initial draft through StrictMode effect replay", async () => {
+  const { updateDirtyState, bridge } = renderQuickEditor("ONCE", null, true);
+  expect(await screen.findByText("ONCE")).toBeVisible();
+  expect(updateDirtyState).toHaveBeenLastCalledWith(true);
+  expect(await bridge.__getNextDirtyEditor()).toMatchObject({
+    content: "ONCE",
+  });
+});
 
 it("preserves an unparsed initial draft for editing, closing and retry", async () => {
   const raw = "# 原文\n\n- 原始内容\n";
