@@ -11,6 +11,7 @@ import { useReminderStore } from "@/store/reminder.store";
 import type { Reminder, ReminderEditorRequest } from "@/types";
 import type { ThemeName } from "@/config/themes";
 import { editorFindController } from "@/features/editor/lib/editor-find-controller";
+import { editorSaveCoordinator } from "@/features/editor/lib/editor-runtime";
 import {
   completeEditorViewportPreservation,
   readEditorViewportPreservation,
@@ -211,7 +212,11 @@ vi.mock("@/store/tree.store", () => ({
       return selector ? selector(state) : state;
     },
     {
-      getState: () => ({ treeRoot: null, treeData: [] }),
+      getState: () => ({
+        treeRoot: null,
+        treeData: [],
+        updateNodeContent: vi.fn(),
+      }),
     },
   ),
 }));
@@ -287,6 +292,7 @@ vi.mock("@/store/editor.store", () => ({
         setTabContent: appMocks.setTabContent,
         setTabDirty: appMocks.setTabDirty,
         setTabFilePath: appMocks.setTabFilePath,
+        setFileSaveState: vi.fn(),
         syncFileContent: appMocks.syncFileContent,
         activeGroupId: "group-1",
         panelGroups: [
@@ -673,6 +679,51 @@ describe("App shortcuts", () => {
     ).not.toBeNull();
     expect(appMocks.setActiveTab).not.toHaveBeenCalled();
   });
+
+  it.each(["queued", "writing"])(
+    "supersedes a %s main-window save after a newer floating edit",
+    async (phase) => {
+      const filePath = "/workspace/notes/today.md";
+      const source = { groupId: "group-1", tabId: "tab-1", filePath };
+      let finishWrite!: () => void;
+      const delayedWrite = new Promise<void>((resolve) => {
+        finishWrite = resolve;
+      });
+      let disk = "initial";
+      const writeFile = vi.fn(async (_path: string, content: string) => {
+        if (content === "A") await delayedWrite;
+        disk = content;
+      });
+      const onQuickEditorContentUpdated = vi.fn(
+        (
+          apply: (value: { content: string; source: typeof source }) => void,
+        ) => {
+          disk = "AB";
+          apply({ content: disk, source });
+          return () => undefined;
+        },
+      );
+      Object.assign(window.electronAPI, {
+        writeFile,
+        onQuickEditorContentUpdated,
+      });
+
+      editorSaveCoordinator.schedule(filePath, "A");
+      const firstWrite =
+        phase === "writing" ? editorSaveCoordinator.flush(filePath) : null;
+      render(<App />);
+      finishWrite();
+      await firstWrite;
+      expect(await editorSaveCoordinator.flush(filePath)).toBe(true);
+      expect(disk).toBe("AB");
+      expect(editorSaveCoordinator.hasPending(filePath)).toBe(false);
+      expect(appMocks.setTabContent).toHaveBeenCalledWith(
+        "group-1",
+        "tab-1",
+        "AB",
+      );
+    },
+  );
 
   it("does not recreate a source tab closed while its floating editor remains open", async () => {
     appMocks.editorTabExists = false;

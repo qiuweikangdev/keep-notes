@@ -20,6 +20,7 @@ import { APP_BEHAVIOR_CONFIG } from "@/config/app-behavior";
 import { useTheme } from "@/hooks/use-theme";
 import { QuickEditorWindow } from "@/features/editor/components/quick-editor-window";
 import { editorFindController } from "@/features/editor/lib/editor-find-controller";
+import { editorSaveCoordinator } from "@/features/editor/lib/editor-runtime";
 import { requestEditorViewportPreservation } from "@/features/editor/lib/editor-viewport";
 import { getEditorDocumentPath } from "@/features/editor/lib/editor-document-path";
 import type {
@@ -122,6 +123,14 @@ function restoreQuickEditorSource(
   const targetFilePath = source.filePath ?? target.tab.filePath;
   if (isNewFileAssociation) {
     state.setTabFilePath(target.groupId, target.tab.id, source.filePath);
+  }
+
+  // 浮窗独立写盘。主窗口已排队或正在写的旧版必须让位于同一份最新快照。
+  if (targetFilePath) {
+    const pending = editorSaveCoordinator.getPendingContent(targetFilePath);
+    if (pending !== null && pending !== content.content) {
+      editorSaveCoordinator.schedule(targetFilePath, content.content);
+    }
   }
 
   // 优先恢复原始标签；标签已移动或重建时，再通过文件路径定位同一文档。
