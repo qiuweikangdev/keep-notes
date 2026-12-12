@@ -164,6 +164,31 @@ describe("EditorWorkspace split rich editor mount", () => {
     expect(source().scrollTop).toBe(321);
   });
 
+  it("does not move the source caret back to a search hit after typing", async () => {
+    const state = useEditorStore.getState();
+    state.setTabMode("group-1", "tab-1", "source");
+    state.setTabContent("group-1", "tab-1", "a\r\nneedle");
+    render(<EditorWorkspace groupId="group-1" tabId="tab-1" />);
+    const source = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Markdown 源码",
+    });
+    act(() => editorFindController.open("group-1", "tab-1"));
+    fireEvent.change(screen.getByPlaceholderText("查找"), {
+      target: { value: "needle" },
+    });
+    await waitFor(() => expect(source.selectionStart).toBe(2));
+    expect(source.selectionEnd).toBe(8);
+    source.focus();
+    fireEvent.change(source, {
+      target: { value: "ax\nneedle", selectionStart: 2, selectionEnd: 2 },
+    });
+    await act(
+      () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+    expect([source.selectionStart, source.selectionEnd]).toEqual([2, 2]);
+  });
+
   it("opens source mode without rewriting trailing blank lines", () => {
     const source = `# Original${"\n".repeat(6)}`;
     useEditorStore.setState((state) => ({

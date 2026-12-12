@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -40,6 +41,7 @@ import {
 import { editorFindController } from "../lib/editor-find-controller";
 import { EditorReplacementHistory } from "../lib/editor-replacement-history";
 import { useSplitSourceEdit } from "../lib/use-split-source-edit";
+import { sourceToTextarea } from "../lib/source-line-endings";
 import { EditorStateView } from "./editor-state-view";
 import { FindWidget } from "./find-widget";
 import { MarkdownSourceEditor } from "./markdown-source-editor";
@@ -72,6 +74,7 @@ export function EditorWorkspace({
   const [replacement, setReplacement] = useState("");
   const [findOptions, setFindOptions] = useState<FindTextOptions>({});
   const [activeFindIndex, setActiveFindIndex] = useState(-1);
+  const [navigationRequest, setNavigationRequest] = useState(0);
   useEditorStore(selectEditorWorkspaceSignature(groupId, tabId));
   const tab = useEditorStore
     .getState()
@@ -277,15 +280,30 @@ export function EditorWorkspace({
     [],
   );
 
+  const revealSourceMatch = useEffectEvent(() => {
+    const textarea = sourceEditorRef.current;
+    const match = rawMatches[activeFindIndex];
+    if (!textarea || !match || document.activeElement === textarea) return;
+    const start = sourceToTextarea(tabContent.slice(0, match.start)).length;
+    const end =
+      start + sourceToTextarea(tabContent.slice(match.start, match.end)).length;
+    textarea.setSelectionRange(start, end);
+  });
+
   useEffect(() => {
     if (!isFindOpen || !findQuery || tabMode !== "source") return;
-    const match = rawMatches[activeFindIndex];
-    if (!match) return;
-
-    requestAnimationFrame(() => {
-      sourceEditorRef.current?.setSelectionRange(match.start, match.end);
-    });
-  }, [activeFindIndex, findQuery, isFindOpen, rawMatches, tabMode]);
+    // 正文输入仅重新统计命中数。查找或翻页时才定位，避免下一帧劫持用户选区。
+    revealSourceMatch();
+  }, [
+    activeFindIndex,
+    findQuery,
+    findOptions,
+    isFindOpen,
+    navigationRequest,
+    tabMode,
+    tabId,
+    tabDocumentPath,
+  ]);
 
   const handleSourceChange = useCallback(
     (content: string) => {
@@ -343,6 +361,7 @@ export function EditorWorkspace({
 
   const stepMatch = useCallback(
     (direction: 1 | -1) => {
+      setNavigationRequest((request) => request + 1);
       setActiveFindIndex((currentIndex) =>
         getSteppedMatchIndex(currentIndex, matchCount, direction),
       );
