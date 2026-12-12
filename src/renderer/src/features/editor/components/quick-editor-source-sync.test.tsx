@@ -98,9 +98,14 @@ function renderQuickEditor(
   });
   const editor = <QuickEditorWindow />;
   render(strict ? <StrictMode>{editor}</StrictMode> : editor);
-  const bridge = window as unknown as Window & {
+  const bridgeWindow = window as unknown as Window & {
     __getQuickEditorContent: () => Promise<string>;
     __getNextDirtyEditor: () => Promise<CloseSaveSnapshot | null>;
+  };
+  // 每次调用都读取最新注册的回调，避免复用模式切换前的闭包。
+  const bridge = {
+    getContent: () => bridgeWindow["__getQuickEditorContent"](),
+    getNextDirtyEditor: () => bridgeWindow["__getNextDirtyEditor"](),
   };
   return { source, receive, sync, updateDirtyState, bridge };
 }
@@ -117,7 +122,7 @@ it("keeps the one-shot initial draft through StrictMode effect replay", async ()
   const { updateDirtyState, bridge } = renderQuickEditor("ONCE", null, true);
   expect(await screen.findByText("ONCE")).toBeVisible();
   expect(updateDirtyState).toHaveBeenLastCalledWith(true);
-  expect(await bridge.__getNextDirtyEditor()).toMatchObject({
+  expect(await bridge.getNextDirtyEditor()).toMatchObject({
     content: "ONCE",
   });
 });
@@ -139,7 +144,7 @@ it("preserves an unparsed initial draft for editing, closing and retry", async (
     "[overflow-wrap:anywhere]",
   );
   expect(updateDirtyState).toHaveBeenLastCalledWith(true);
-  expect(await bridge.__getNextDirtyEditor()).toMatchObject({
+  expect(await bridge.getNextDirtyEditor()).toMatchObject({
     content: raw,
     defaultFileName: "草稿",
   });
@@ -147,7 +152,7 @@ it("preserves an unparsed initial draft for editing, closing and retry", async (
   fireEvent.click(screen.getByRole("button", { name: "重试富文本" }));
   await screen.findByText("原始内容");
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(await bridge.__getQuickEditorContent()).toBe(raw);
+  expect(await bridge.getContent()).toBe(raw);
   expect(sync).not.toHaveBeenCalled();
   const view = (Reflect.get(window, "ProseMirror") as { view: EditorView })
     .view;
@@ -166,9 +171,9 @@ it("shows a failed live snapshot instead of the previous document and keeps the 
   const input = await screen.findByRole("textbox", { name: "Markdown 源码" });
   expect(input).toHaveValue("# REMOTE\n");
   expect(screen.getByRole("alert")).toHaveTextContent("富文本加载失败");
-  expect(await bridge.__getQuickEditorContent()).toBe("# REMOTE\n");
+  expect(await bridge.getContent()).toBe("# REMOTE\n");
   expect(updateDirtyState).toHaveBeenLastCalledWith(false);
-  expect(await bridge.__getNextDirtyEditor()).toBeNull();
+  expect(await bridge.getNextDirtyEditor()).toBeNull();
   expect(sync).not.toHaveBeenCalled();
   gate.rejectSerialization = false;
   fireEvent.change(input, { target: { value: "LOCAL" } });
@@ -182,7 +187,7 @@ it("exposes the incoming snapshot while parsing and ignores a stale failure afte
   });
   gate.rejectParseFor = "REMOTE";
   const { bridge } = renderQuickEditor("REMOTE", null);
-  expect(await bridge.__getQuickEditorContent()).toBe("REMOTE");
+  expect(await bridge.getContent()).toBe("REMOTE");
   const view = (Reflect.get(window, "ProseMirror") as { view: EditorView })
     .view;
   act(() => view.dispatch(view.state.tr.insertText("LOCAL")));
@@ -190,7 +195,7 @@ it("exposes the incoming snapshot while parsing and ignores a stale failure afte
     release();
   });
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(await bridge.__getQuickEditorContent()).toBe("LOCAL\n");
+  expect(await bridge.getContent()).toBe("LOCAL\n");
 });
 
 it("keeps source edits visible after a failed mode switch and retries the latest content", async () => {
