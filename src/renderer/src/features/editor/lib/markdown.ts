@@ -1,4 +1,4 @@
-import { diffChars, type Change } from "diff";
+import { diffArrays, diffChars, type Change } from "diff";
 import MarkdownIt from "markdown-it";
 
 import { CODE_BLOCK_LANGUAGE_OPTIONS } from "./editor-code-block-languages";
@@ -2334,11 +2334,71 @@ function restoreUnchangedInlineSourceMetadata(
   return result;
 }
 
+// 用行序列对齐导出前后的正文。空行仅作分隔，重复的正文仍各自对应原始位置。
+function matchMarkdownLines(before: string[], after: string[]) {
+  const mapping = new Map<number, number>();
+  const changes = diffArrays(before, after, SOURCE_PRESERVATION_DIFF_OPTIONS);
+  let left = 0;
+  let right = 0;
+  for (const change of changes ?? []) {
+    if (!change.added && !change.removed) {
+      for (let i = 0; i < change.count; i++) mapping.set(left + i, right + i);
+    }
+    if (!change.added) left += change.count;
+    if (!change.removed) right += change.count;
+  }
+  return mapping;
+}
+
+function restoreLiteralMarkdownEscapes(
+  source: string,
+  baseline: string,
+  edited: string,
+): [string, string] {
+  if (!/\\[!*_#~+\-[\]>]/u.test(source)) return [baseline, edited];
+  const lines = splitMarkdownLines(source);
+  const fenced = getMarkdownFenceState(lines);
+  const originals = lines.filter((line) => line.text.trim());
+  const plain = lines.flatMap((line, index) => {
+    if (!line.text.trim()) return [];
+    if (fenced[index]) return [line.text];
+    return [line.text.replace(/\\([!*_#~+\-[\]>])/gu, "$1")];
+  });
+  const baselineLines = splitMarkdownLines(baseline);
+  const originalBlocks = baselineLines.filter((line) => line.text.trim());
+  const before = originalBlocks.map((line) => line.text);
+  const result = splitMarkdownLines(edited);
+  const after = result.filter((line) => line.text.trim());
+  const sourceToBaseline = matchMarkdownLines(plain, before);
+  const baselineToResult = matchMarkdownLines(
+    before,
+    after.map((line) => line.text),
+  );
+  // 仅还原在解析时丢掉的转义；用户真正改写、删除或移动的行不按文本全局替换。
+  for (const [index, baselineIndex] of sourceToBaseline) {
+    if (plain[index] === originals[index].text) continue;
+    originalBlocks[baselineIndex].text = originals[index].text;
+    const target = baselineToResult.get(baselineIndex);
+    if (target !== undefined) after[target].text = originals[index].text;
+  }
+  const join = (rows: MarkdownLine[]) =>
+    rows.map((line) => line.text + line.ending).join("");
+  return [join(baselineLines), join(result)];
+}
+
 export function preserveMarkdownSource(
   source: string,
   baseline: string,
   edited: string,
 ): string {
+  if (baseline !== edited) {
+    // 先为语义校验还原字面量，否则有损导出的标题、列表等会被误认为用户意图。
+    [baseline, edited] = restoreLiteralMarkdownEscapes(
+      source,
+      baseline,
+      edited,
+    );
+  }
   const repairedTableBoundarySource =
     repairSerializedTableBoundarySource(source, baseline) ?? source;
   const repairedJoinedListSource = repairJoinedUnorderedListSource(

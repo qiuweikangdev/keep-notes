@@ -8,6 +8,41 @@ import {
 } from "./markdown";
 
 describe("inline Markdown source metadata", () => {
+  it.each(["\\# demo", "\\*demo\\*", "\\- demo", "\\[link\\](file.md)"])(
+    "preserves escaped syntax while editing another paragraph: %s",
+    async (literal) => {
+      const source = literal + "\n\nOld\n";
+      const editor = BlockNoteEditor.create({ schema: editorSchema });
+      editor.replaceBlocks(
+        editor.document,
+        await parseMarkdown(editor, source),
+      );
+      const baseline = await serializeMarkdown(editor, editor.document);
+      const original = editor.document[0].content;
+      editor.updateBlock(editor.document[1], { content: "New" });
+      const saved = preserveMarkdownSource(
+        source,
+        baseline,
+        await serializeMarkdown(editor, editor.document),
+      );
+      expect(saved).toBe(source.replace("Old", "New"));
+      expect((await parseMarkdown(editor, saved))[0]).toMatchObject({
+        type: "paragraph",
+        content: original,
+      });
+    },
+  );
+
+  it("does not escape a new heading after deleting a literal heading example", () => {
+    expect(
+      preserveMarkdownSource(
+        "\\# old\n\nText\n",
+        "# old\n\nText\n",
+        "# new\n\nText\n",
+      ),
+    ).toBe("# new\n\nText\n");
+  });
+
   it.each(["![demo](a.png)", "<br />", "<br>"])(
     "keeps %s as literal inline code",
     async (text) => {
