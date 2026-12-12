@@ -28,7 +28,7 @@ describe("persistent rich table layout", () => {
                       type: "tableCell",
                       content: [{ type: "text", text: "one", styles }],
                     },
-                    "two",
+                    { type: "tableCell", content: "two" },
                   ],
                 },
               ],
