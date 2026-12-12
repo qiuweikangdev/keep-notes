@@ -303,6 +303,77 @@ function selectTextByContent(editor: CoreBlockNoteEditor, text: string) {
   );
 }
 
+async function renderCodeToolbar() {
+  setupMatchMedia();
+  setupDomMeasurements();
+  const path = "C:/notes/code-toolbar.md";
+  const content = ["```ts", "const original = 1;", "```"].join("\n");
+  setupSessionTab(path, { content });
+  const session = renderRealSession(path, false, content);
+  const button = await session.view.findByRole("button", {
+    name: "Change code language",
+  });
+  const open = () => {
+    fireEvent.click(button);
+    return session.view.container.querySelector<HTMLInputElement>(
+      ".editor-code-block-language-popover input",
+    )!;
+  };
+  return { ...session, button, open };
+}
+
+describe("code language picker", () => {
+  it("accepts the exact language or navigates filtered matches without moving focus", async () => {
+    const { view, runtime, button, open } = await renderCodeToolbar();
+    let input = open();
+    fireEvent.input(input, { target: { value: "java" } });
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(input).toHaveFocus();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(runtime.current!.editor.document[0]).toMatchObject({
+      props: { language: "java" },
+    });
+    input = open();
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    fireEvent.input(input, { target: { value: "script" } });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input).toHaveFocus();
+    const active = view.getByRole("option", { name: "TypeScript" });
+    expect(input).toHaveAttribute("aria-activedescendant", active.id);
+    expect(active.tabIndex).toBe(-1);
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(button).toHaveFocus();
+    expect(runtime.current!.editor.document[0]).toMatchObject({
+      props: { language: "javascript" },
+      content: [{ text: "const original = 1;" }],
+    });
+  });
+
+  it("allows mouse selection in the filter and closes on click or focus leaving the picker", async () => {
+    const { view, button, open } = await renderCodeToolbar();
+    const input = open();
+    expect(fireEvent.mouseDown(input)).toBe(true);
+    fireEvent.input(input, { target: { value: "not-a-language" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveFocus();
+    expect(input).not.toHaveAttribute("aria-activedescendant");
+    fireEvent.input(input, { target: { value: "py" } });
+    const option = view.getByRole("option", { name: "Python" });
+    expect(fireEvent.mouseDown(option)).toBe(false);
+    fireEvent.click(option);
+    expect(button).toHaveTextContent("py");
+    expect(button).toHaveFocus();
+    open();
+    const copy = view.getByRole("button", { name: "Copy code" });
+    act(() => copy.focus());
+    expect(copy).toHaveFocus();
+    expect(view.queryByRole("dialog", { name: "Code language" })).toBeNull();
+  });
+});
+
 describe("BlockNoteEditor rich text selection", () => {
   it("reads a dragged block from a structurally compatible node selection", () => {
     const editor = {

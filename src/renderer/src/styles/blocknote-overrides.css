@@ -659,6 +659,11 @@
   color: var(--text-primary);
 }
 
+.editor-code-block__language-option[data-active="true"] {
+  outline: 1px solid var(--accent-color);
+  outline-offset: -1px;
+}
+
 .editor-code-block-language-empty {
   display: block;
   padding: 10px 8px;

@@ -39,6 +39,7 @@ import type { EditorView as ProseMirrorView } from "@tiptap/pm/view";
 
 import {
   CODE_BLOCK_LANGUAGE_OPTIONS,
+  findCodeBlockLanguage,
   getCodeBlockHighlightMode,
   getCodeBlockLanguageShortLabel,
   getSupportedCodeBlockLanguageId,
@@ -476,6 +477,8 @@ function getProseMirrorRoot(view: ProseMirrorView | undefined) {
   }
 }
 
+let languageListSequence = 0;
+
 class EditorCodeBlockNodeView {
   public readonly dom: HTMLElement;
 
@@ -493,8 +496,6 @@ class EditorCodeBlockNodeView {
   private languageLoadGeneration = 0;
 
   private languageButton!: HTMLButtonElement;
-
-  private languageOptionsHost: HTMLDivElement | null = null;
 
   private popover: HTMLDivElement | null = null;
 
@@ -1098,6 +1099,8 @@ class EditorCodeBlockNodeView {
     this.languageButton = document.createElement("button");
     this.languageButton.type = "button";
     this.languageButton.ariaLabel = "Change code language";
+    this.languageButton.ariaHasPopup = "dialog";
+    this.languageButton.ariaExpanded = "false";
     this.languageButton.className =
       "editor-code-block-language-trigger editor-code-block__language-button inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--button-hover-bg)] hover:text-[var(--text-primary)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--accent-color)]";
     const label = document.createElement("span");
@@ -1145,7 +1148,7 @@ class EditorCodeBlockNodeView {
 
   private toggleLanguagePicker(parent: HTMLElement) {
     if (this.popover) {
-      this.closeLanguagePicker();
+      this.closeLanguagePicker(true);
       return;
     }
 
@@ -1175,12 +1178,35 @@ class EditorCodeBlockNodeView {
     options.ariaLabel = "Code language options";
     options.className =
       "editor-code-block__language-options mt-2 max-h-64 overflow-y-auto";
-    this.languageOptionsHost = options;
+    options.id = "editor-code-languages-" + ++languageListSequence;
+    input.role = "combobox";
+    input.ariaAutoComplete = "list";
+    input.ariaExpanded = "true";
+    input.setAttribute("aria-controls", options.id);
 
     popover.append(label, options);
     parent.appendChild(popover);
     this.popover = popover;
-    this.renderLanguageOptions("");
+    this.languageButton.ariaExpanded = "true";
+    let activeIndex = -1;
+    let buttons = this.renderLanguageOptions(options, "");
+    // 焦点始终留在搜索框，仅在列表内部滚动，避免方向键带动整篇文档。
+    const highlight = (index: number) => {
+      buttons[activeIndex]?.removeAttribute("data-active");
+      activeIndex = index;
+      const button = buttons[index];
+      if (!button) {
+        input.removeAttribute("aria-activedescendant");
+        return;
+      }
+      button.dataset.active = "true";
+      input.setAttribute("aria-activedescendant", button.id);
+      const row = button.getBoundingClientRect();
+      const viewport = options.getBoundingClientRect();
+      if (row.top < viewport.top) options.scrollTop += row.top - viewport.top;
+      else if (row.bottom > viewport.bottom)
+        options.scrollTop += row.bottom - viewport.bottom;
+    };
 
     popover.dataset.closeListener = "true";
     document.addEventListener(
@@ -1188,35 +1214,66 @@ class EditorCodeBlockNodeView {
       this.closeLanguagePickerOnPointerDown,
     );
 
-    popover.addEventListener("mousedown", stopCodeMirrorControlEvent);
-    popover.addEventListener("keydown", (event) => {
-      // 输入法确认候选时保留弹层，普通 Esc 关闭并返回原语言按钮。
-      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229)
-        return;
-      stopCodeMirrorControlEvent(event);
-      this.closeLanguagePicker();
-      this.languageButton.focus({ preventScroll: true });
+    // 搜索框需要原生鼠标选区，点选候选项时才阻止焦点提前离开。
+    popover.addEventListener("mousedown", (event) => {
+      if (label.contains(event.target as Node))
+        stopCodeMirrorBubbleEvent(event);
+      else stopCodeMirrorControlEvent(event);
     });
-    input.addEventListener("input", () =>
-      this.renderLanguageOptions(input.value),
-    );
-    input.focus();
+    popover.addEventListener("focusout", (event) => {
+      if (
+        event.relatedTarget instanceof Node &&
+        popover.contains(event.relatedTarget)
+      )
+        return;
+      this.closeLanguagePicker();
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Escape") {
+        stopCodeMirrorControlEvent(event);
+        this.closeLanguagePicker(true);
+      } else if (event.key === "Enter") {
+        stopCodeMirrorControlEvent(event);
+        buttons[activeIndex]?.click();
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        stopCodeMirrorControlEvent(event);
+        if (!buttons.length) return;
+        const next =
+          event.key === "ArrowDown"
+            ? activeIndex + 1
+            : activeIndex <= 0
+              ? buttons.length - 1
+              : activeIndex - 1;
+        highlight(next % buttons.length);
+      }
+    });
+    input.addEventListener("input", () => {
+      buttons = this.renderLanguageOptions(options, input.value);
+      options.scrollTop = 0;
+      const query = input.value.trim();
+      const exact = query ? findCodeBlockLanguage(query) : undefined;
+      const match = buttons.findIndex(
+        (button) => button.dataset.language === exact?.id,
+      );
+      highlight(query && buttons.length ? Math.max(0, match) : -1);
+    });
+    input.focus({ preventScroll: true });
   }
 
-  private closeLanguagePicker() {
+  private closeLanguagePicker(restoreFocus = false) {
     document.removeEventListener(
       "pointerdown",
       this.closeLanguagePickerOnPointerDown,
     );
-    this.popover?.remove();
+    const popover = this.popover;
     this.popover = null;
-    this.languageOptionsHost = null;
+    popover?.remove();
+    this.languageButton.ariaExpanded = "false";
+    if (restoreFocus) this.languageButton.focus({ preventScroll: true });
   }
 
-  private renderLanguageOptions(query: string) {
-    const host = this.languageOptionsHost;
-    if (!host) return;
-
+  private renderLanguageOptions(host: HTMLElement, query: string) {
     host.textContent = "";
     const languages =
       query.trim().length > 0
@@ -1228,25 +1285,28 @@ class EditorCodeBlockNodeView {
       empty.className = "editor-code-block-language-empty";
       empty.textContent = "No languages found";
       host.appendChild(empty);
-      return;
+      return [];
     }
 
-    for (const language of languages) {
+    return languages.map((language) => {
       const option = document.createElement("button");
       option.type = "button";
       option.role = "option";
+      option.id = host.id + "-" + language.id;
+      option.tabIndex = -1;
+      option.dataset.language = language.id;
       option.ariaSelected = String(language.id === this.language);
       option.className =
         "editor-code-block__language-option flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-sm text-[var(--text-primary)] hover:bg-[var(--button-hover-bg)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--accent-color)]";
       option.textContent = language.label;
-      option.addEventListener("mousedown", stopCodeMirrorControlEvent);
       option.addEventListener("click", (event) => {
         stopCodeMirrorControlEvent(event);
         this.setLanguage(language.id);
-        this.closeLanguagePicker();
+        this.closeLanguagePicker(true);
       });
       host.appendChild(option);
-    }
+      return option;
+    });
   }
 }
 
