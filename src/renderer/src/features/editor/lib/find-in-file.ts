@@ -9,17 +9,19 @@ export interface FindTextOptions {
   useRegex?: boolean;
 }
 
-const EMPTY_MATCH_GUARD = 1;
-
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function buildSearchPattern(query: string, options: FindTextOptions): RegExp {
   const source = options.useRegex ? query : escapeRegExp(query);
-  const wholeWordSource = options.wholeWord ? `\\b(?:${source})\\b` : source;
+  // JS 的 \b 无法识别中文，组合音标也应视为单词的一部分。
+  const word = String.raw`[\p{L}\p{M}\p{N}_]`;
+  const wholeWordSource = options.wholeWord
+    ? `(?<!${word})(?:${source})(?!${word})`
+    : source;
   const flags = options.matchCase ? "g" : "gi";
-  return new RegExp(wholeWordSource, flags);
+  return new RegExp(wholeWordSource, options.wholeWord ? flags + "u" : flags);
 }
 
 export function findTextMatches(
@@ -41,7 +43,9 @@ export function findTextMatches(
   while ((match = pattern.exec(text)) !== null) {
     const value = match[0];
     if (value.length === 0) {
-      pattern.lastIndex += EMPTY_MATCH_GUARD;
+      // Unicode 模式下跳过整个码点，否则落到代理对中间时会回到原位。
+      const code = text.codePointAt(pattern.lastIndex) ?? 0;
+      pattern.lastIndex += pattern.unicode && code > 0xffff ? 2 : 1;
       continue;
     }
     matches.push({ start: match.index, end: match.index + value.length });

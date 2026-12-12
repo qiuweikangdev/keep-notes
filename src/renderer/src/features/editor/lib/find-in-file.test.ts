@@ -25,6 +25,18 @@ describe("find-in-file", () => {
     ).toEqual([{ start: 0, end: 3 }]);
   });
 
+  it("matches whole Chinese words without splitting longer words or accents", () => {
+    const options = { wholeWord: true };
+    expect(findTextMatches("中文 笔记 中文，中文名", "中文", options)).toEqual([
+      { start: 0, end: 2 },
+      { start: 6, end: 8 },
+    ]);
+    expect(findTextMatches("e\u0301", "e", options)).toEqual([]);
+    expect(
+      findTextMatches("😀 文", "(?:|文)", { ...options, useRegex: true }),
+    ).toEqual([{ start: 3, end: 4 }]);
+  });
+
   it("supports regular expression searches", () => {
     expect(
       findTextMatches("todo-1 todo-20 done", String.raw`todo-\d+`, {
