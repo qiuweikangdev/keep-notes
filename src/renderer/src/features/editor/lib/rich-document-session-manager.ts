@@ -14,6 +14,7 @@ export interface RichDocumentRuntime {
   captureVisualSnapshot?: () => void;
   subscribeDocument?: (listener: () => void) => () => void;
   getDocumentRevision?: () => number;
+  hasPendingDocumentChange?: () => boolean;
   serializePendingChange: (options?: {
     reconcileSource?: boolean;
   }) => Promise<void>;

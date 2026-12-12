@@ -3615,6 +3615,8 @@ function MountedBlockNoteEditor({
           };
         },
         getDocumentRevision: () => getDocumentIndex(editor).revision,
+        hasPendingDocumentChange: () =>
+          changeGateRef.current.hasPendingDocumentChange(),
         captureVisualSnapshot: () => {
           if (
             pendingViewportRestoreRef.current &&
@@ -3941,6 +3943,7 @@ function MountedBlockNoteEditor({
     }
     if (changeGateRef.current.capturePendingRevision() === null) return;
     // 文档事务发生时立即登记脏状态，关闭保护不能等待 Markdown 序列化完成。
+    changeGateRef.current.markDocumentChanged();
     controllerRef.current.onDocumentChange();
     if (serializationCancelRef.current) {
       serializationCancelRef.current();

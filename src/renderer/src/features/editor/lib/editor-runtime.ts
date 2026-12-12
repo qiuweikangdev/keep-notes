@@ -53,6 +53,12 @@ export const editorSaveCoordinator = createEditorSaveCoordinator({
     useTreeStore.getState().updateNodeContent(path, content);
   },
   onStateChange: (path, state, error) => {
+    // 写盘队列只知道已序列化的版本，旧写入完成时不能清除实时文档的新编辑。
+    if (
+      (state === "saving" || state === "clean") &&
+      richDocumentSessionManager.getRuntime(path)?.hasPendingDocumentChange?.()
+    )
+      return;
     useEditorStore
       .getState()
       .setFileSaveState(path, state, error?.message ?? null);
