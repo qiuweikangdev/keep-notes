@@ -673,6 +673,11 @@ describe("BlockNoteEditor rich text selection", () => {
         expect(fireEvent.keyDown(input, { key, metaKey: true })).toBe(true);
         expect(document.activeElement).toBe(input);
       }
+      fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+      expect(input).toHaveFocus();
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(input).not.toBeInTheDocument();
+      expect(button).toHaveFocus();
       expect(session.runtime.current!.editor.document[0]).toMatchObject({
         type: "codeBlock",
         content: [{ text: "const original = 1;" }],

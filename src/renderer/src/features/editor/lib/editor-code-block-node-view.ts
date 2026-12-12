@@ -1189,6 +1189,14 @@ class EditorCodeBlockNodeView {
     );
 
     popover.addEventListener("mousedown", stopCodeMirrorControlEvent);
+    popover.addEventListener("keydown", (event) => {
+      // 输入法确认候选时保留弹层，普通 Esc 关闭并返回原语言按钮。
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229)
+        return;
+      stopCodeMirrorControlEvent(event);
+      this.closeLanguagePicker();
+      this.languageButton.focus({ preventScroll: true });
+    });
     input.addEventListener("input", () =>
       this.renderLanguageOptions(input.value),
     );
