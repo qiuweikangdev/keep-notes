@@ -5,7 +5,12 @@ import {
   SideMenuExtension,
 } from "@blocknote/core/extensions";
 import { BlockNoteView as BaseBlockNoteView } from "@blocknote/mantine";
-import { syntaxTree } from "@codemirror/language";
+import {
+  foldable,
+  foldEffect,
+  foldedRanges,
+  syntaxTree,
+} from "@codemirror/language";
 import { EditorSelection } from "@codemirror/state";
 import { EditorView, getDrawSelectionConfig } from "@codemirror/view";
 import { AllSelection, NodeSelection, TextSelection } from "@tiptap/pm/state";
@@ -242,6 +247,24 @@ function getCodeMirrorView(container: HTMLElement) {
   expect(view).not.toBe(null);
 
   return view as EditorView;
+}
+
+function mountCodeBlock(content: string, language = "ts") {
+  setupMatchMedia();
+  const editor = CoreEditorFactory.create({
+    schema: editorSchema,
+    initialContent: [{ type: "codeBlock", props: { language }, content }],
+  });
+  const { container } = render(createElement(BlockNoteView, { editor }));
+  const view = getCodeMirrorView(container);
+  const fold = (lineNumber: number) => {
+    const line = view.state.doc.line(lineNumber);
+    const range = foldable(view.state, line.from, line.to);
+    expect(range).not.toBeNull();
+    view.dispatch({ effects: foldEffect.of(range!) });
+    return range!;
+  };
+  return { container, view, fold };
 }
 
 function readCodeBlockNodeViewStopDecision(target: Element, eventType: string) {
@@ -5847,6 +5870,23 @@ describe("editor BlockNote schema", () => {
       },
       { timeout: 1000 },
     );
+  });
+
+  it("unfolds the visible parent in one gutter click and keeps the method folded", () => {
+    const { container, view, fold } = mountCodeBlock(
+      "class Notes {\n  save() {\n    return true;\n  }\n}\nnext()",
+    );
+    const inner = fold(2);
+    fold(1);
+    expect(foldedRanges(view.state).size).toBe(2);
+    fireEvent.click(
+      container.querySelector(
+        ".cm-foldGutter .cm-gutterElement:not([style*='visibility']) [title='Unfold line']",
+      )!,
+    );
+    const remaining = foldedRanges(view.state);
+    expect(remaining.size).toBe(1);
+    expect(remaining.iter().from).toBe(inner.from);
   });
 
   it("folds a real BlockNote code block with the CodeMirror gutter", async () => {

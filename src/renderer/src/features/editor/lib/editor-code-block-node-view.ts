@@ -2,16 +2,13 @@ import { defaultKeymap, indentWithTab } from "@codemirror/commands";
 import {
   bracketMatching,
   codeFolding,
-  foldEffect,
   foldGutter,
   foldKeymap,
   foldService,
-  foldable,
   foldedRanges,
   HighlightStyle,
   indentUnit,
   syntaxHighlighting,
-  unfoldEffect,
 } from "@codemirror/language";
 import {
   Compartment,
@@ -29,7 +26,6 @@ import {
   highlightActiveLineGutter,
   keymap,
   lineNumbers,
-  type BlockInfo,
   type ViewUpdate,
 } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
@@ -285,16 +281,6 @@ function getCodeMirrorFallbackFoldRange(state: EditorState, lineStart: number) {
   return getCodeMirrorFallbackFoldRanges(state).get(lineStart) ?? null;
 }
 
-function getFoldedCodeMirrorRangeAtLine(view: CodeMirrorView, line: BlockInfo) {
-  let foldedRange: { from: number; to: number } | null = null;
-
-  foldedRanges(view.state).between(line.from, line.to, (from, to) => {
-    foldedRange = { from, to };
-  });
-
-  return foldedRange;
-}
-
 function isInsideFoldedCodeMirrorRange(view: CodeMirrorView, position: number) {
   let isInside = false;
 
@@ -324,32 +310,6 @@ export function shouldStopEditorCodeBlockNodeViewEvent(event: Event): boolean {
     ["mousemove", "mouseup", "pointermove", "pointerup"].includes(event.type)
   ) {
     return false;
-  }
-
-  return true;
-}
-
-function toggleCodeMirrorFoldAtLine(
-  view: CodeMirrorView,
-  line: BlockInfo,
-  event: Event,
-) {
-  stopCodeMirrorControlEvent(event);
-
-  const foldedRange = getFoldedCodeMirrorRangeAtLine(view, line);
-  if (foldedRange) {
-    view.dispatch({
-      effects: unfoldEffect.of(foldedRange),
-    });
-
-    return true;
-  }
-
-  const foldRange = foldable(view.state, line.from, line.to);
-  if (foldRange) {
-    view.dispatch({
-      effects: foldEffect.of(foldRange),
-    });
   }
 
   return true;
@@ -804,8 +764,11 @@ class EditorCodeBlockNodeView {
       foldGutter({
         markerDOM: createCodeFoldMarker,
         domEventHandlers: {
-          click: (view, line, event) =>
-            toggleCodeMirrorFoldAtLine(view, line, event),
+          click: (_view, _line, event) => {
+            // 阻止事件传到外层，交给 CodeMirror 选择可见的最外层折叠，保留内部折叠。
+            stopCodeMirrorControlEvent(event);
+            return false;
+          },
           mousedown: (_view, _line, event) => {
             stopCodeMirrorBubbleEvent(event);
 
