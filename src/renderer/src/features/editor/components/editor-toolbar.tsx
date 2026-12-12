@@ -54,7 +54,7 @@ export function EditorToolbar({
             type="button"
             aria-label="标签页操作"
             title="标签页操作"
-            className="flex h-full w-9 items-center justify-center text-[var(--text-muted)] outline-none transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--text-primary)] data-[state=open]:bg-[var(--hover-bg)] data-[state=open]:text-[var(--text-primary)]"
+            className="flex h-full w-9 items-center justify-center text-[var(--text-muted)] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent-color)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--text-primary)] data-[state=open]:bg-[var(--hover-bg)] data-[state=open]:text-[var(--text-primary)]"
           >
             <MoreHorizontal className="h-4 w-4" />
           </button>
@@ -63,8 +63,11 @@ export function EditorToolbar({
           <DropdownMenu.Content
             align="end"
             sideOffset={6}
-            className="z-[9999] min-w-[176px] rounded-lg border p-1 shadow-lg"
+            collisionPadding={4}
+            className="z-[9999] min-w-[176px] overflow-y-auto rounded-lg border p-1 shadow-lg"
             style={{
+              // 短窗口里让键盘焦点带动菜单内部滚动，底部操作也能完整显示。
+              maxHeight: "var(--radix-dropdown-menu-content-available-height)",
               backgroundColor: "var(--bg-primary)",
               borderColor: "var(--border-color)",
             }}

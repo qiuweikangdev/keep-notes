@@ -198,6 +198,21 @@ describe("EditorToolbar diff action", () => {
     cleanup();
   });
 
+  it("keeps the keyboard menu scrollable and returns visible focus to its trigger", async () => {
+    renderToolbar();
+    const trigger = screen.getByRole("button", { name: "标签页操作" });
+    trigger.focus();
+    openActionMenu();
+    const menu = await screen.findByRole("menu");
+    expect(menu).toHaveClass("overflow-y-auto");
+    expect(menu.style.maxHeight).toBe(
+      "var(--radix-dropdown-menu-content-available-height)",
+    );
+    fireEvent.keyDown(menu, { key: "Escape" });
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(trigger).toHaveClass("focus-visible:outline");
+  });
+
   it("shows a no-diff toast instead of opening diff when current file has no changes", async () => {
     const toastSpy = vi.fn();
     window.addEventListener(DIFF_TOAST_EVENT, toastSpy);
