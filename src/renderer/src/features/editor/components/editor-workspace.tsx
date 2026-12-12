@@ -370,7 +370,10 @@ export function EditorWorkspace({
   const closeFindWidget = useCallback(() => {
     setIsFindOpen(false);
     clearEditorFindHighlights();
-  }, []);
+    // 仅显式关闭时回到当前面板，保留查找定位后的视口。
+    const target = sourceEditorRef.current ?? richRuntime?.editor?.domElement;
+    target?.focus({ preventScroll: true });
+  }, [richRuntime]);
 
   // 源码正文和通过 portal 挂载的查找框都应把快捷键路由到所在分栏。
   const activateGroup = useCallback(

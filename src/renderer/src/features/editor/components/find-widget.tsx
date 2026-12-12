@@ -213,26 +213,27 @@ export function FindWidget({
   };
 
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
       event.preventDefault();
       onStep(event.shiftKey ? -1 : 1);
-      return;
-    }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      onClose();
     }
   };
 
   const handleWidgetKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     event.stopPropagation();
+    // 组合输入期间回车和 Esc 归输入法，普通 Esc 可从任意搜索控件退出。
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onClose();
+      return;
+    }
     if (
       (event.metaKey || event.ctrlKey) &&
       event.key.toLowerCase() === "z" &&
       !event.shiftKey &&
-      !event.altKey &&
-      !event.nativeEvent.isComposing &&
-      event.keyCode !== 229
+      !event.altKey
     ) {
       event.preventDefault();
       onUndoReplace();

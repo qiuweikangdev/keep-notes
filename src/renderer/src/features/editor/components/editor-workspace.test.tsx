@@ -548,6 +548,32 @@ describe("EditorWorkspace split rich editor mount", () => {
     expect(hit()).toHaveTextContent("Large");
   });
 
+  it("keeps IME keys local and restores the editor after Escape in replace or a toolbar button", () => {
+    useEditorStore.getState().setTabMode("group-1", "tab-1", "source");
+    useEditorStore.getState().setTabContent("group-1", "tab-1", "a a");
+    render(<EditorWorkspace groupId="group-1" tabId="tab-1" />);
+    const editor = screen.getByRole("textbox", { name: "Markdown 源码" });
+    editor.focus();
+    fireEvent.keyDown(editor, { key: "f", ctrlKey: true });
+    const query = screen.getByPlaceholderText("查找");
+    fireEvent.change(query, { target: { value: "a" } });
+    fireEvent.keyDown(query, { key: "Enter", isComposing: true });
+    expect(screen.getByText("1/2")).toBeInTheDocument();
+    fireEvent.keyDown(query, { key: "Escape", keyCode: 229 });
+    expect(query).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "展开替换" }));
+    const replace = screen.getByPlaceholderText("替换");
+    replace.focus();
+    fireEvent.keyDown(replace, { key: "Escape" });
+    expect(screen.queryByRole("search")).toBeNull();
+    expect(editor).toHaveFocus();
+    fireEvent.keyDown(editor, { key: "f", ctrlKey: true });
+    fireEvent.keyDown(screen.getByRole("button", { name: "全字匹配" }), {
+      key: "Escape",
+    });
+    expect(editor).toHaveFocus();
+  });
+
   it("refocuses the find input when search is requested again", async () => {
     render(<EditorWorkspace groupId="group-1" tabId="tab-1" />);
 

@@ -163,6 +163,11 @@ it("keeps find focused when the mode switch's delayed focus runs", async () => {
       new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
   );
   expect(search).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "展开替换" }));
+  const replace = screen.getByPlaceholderText("替换");
+  replace.focus();
+  fireEvent.keyDown(replace, { key: "Escape" });
+  expect(input).toHaveFocus();
 });
 
 it("finds and replaces the current source content", async () => {

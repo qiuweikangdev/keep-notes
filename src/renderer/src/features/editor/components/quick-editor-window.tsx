@@ -768,17 +768,24 @@ export function QuickEditorWindow() {
 
   const handleKeyDownCapture = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
+      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        event.stopPropagation();
+        openFindWidget();
+        return;
+      }
+      // 查找框内的快捷键由输入控件处理，避免 Esc 先关闭大纲或全选正文。
+      if (
+        event.target instanceof Element &&
+        event.target.closest("[data-editor-find-ignore]")
+      )
+        return;
       if (event.key === "Escape" && isOutlineOpen) {
         event.preventDefault();
         event.stopPropagation();
         setOutlineVisibility(false);
         editor.focus();
-        return;
-      }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
-        event.preventDefault();
-        event.stopPropagation();
-        openFindWidget();
         return;
       }
       if (editorMode !== "rich") return;
@@ -1555,7 +1562,11 @@ export function QuickEditorWindow() {
           onQueryChange={setFindQuery}
           onReplacementChange={setReplacement}
           onStep={stepMatch}
-          onClose={closeFindWidget}
+          onClose={() => {
+            closeFindWidget();
+            const target = sourceEditorRef.current ?? editor.domElement;
+            target?.focus({ preventScroll: true });
+          }}
           onToggleReplace={() => setIsReplaceOpen((current) => !current)}
           onOptionsChange={setFindOptions}
           onReplaceCurrent={() => replaceMatches(false)}
