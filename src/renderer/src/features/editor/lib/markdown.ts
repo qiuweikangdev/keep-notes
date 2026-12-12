@@ -2277,6 +2277,18 @@ function getMarkdownSemanticSignature(
     const result: unknown[][] = [];
     for (const [index, token] of items.entries()) {
       if (ignoreInlineMetadata && token.type === "image") continue;
+      // 缩进代码与导出器生成的纯文本围栏等价，语义校验通过时保留原始缩进。
+      if (token.type === "code_block") {
+        result.push([
+          "fence",
+          token.tag,
+          token.nesting,
+          token.attrs,
+          "text",
+          token.content,
+        ]);
+        continue;
+      }
       const content =
         token.type === "text" && items[index - 1]?.type === "hardbreak"
           ? token.content.replace(/^[ \t]/u, "")
@@ -3700,6 +3712,7 @@ async function parseMarkdownWithStructuredLists<TBlock>(
   if (
     !parser.tryParseHTMLToBlocks ||
     (!/^\s*(?:[-+*]|\d+[.)])(?:[ \t]|$)/mu.test(markdown) &&
+      !/^(?: {4}| {0,3}\t)/mu.test(markdown) &&
       !/(?:\\| {2,})\n/u.test(markdown))
   ) {
     return parser.tryParseMarkdownToBlocks(markdown);
@@ -3830,6 +3843,23 @@ async function parseMarkdownWithStructuredLists<TBlock>(
   };
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index];
+    if (token.level === 0 && token.type === "code_block" && token.map) {
+      const [from, to] = token.map;
+      const preceding = lines.slice(cursor, from).join("\n");
+      if (preceding.trim())
+        output.push(...(await parser.tryParseMarkdownToBlocks(preceding)));
+      // 仅转换 Markdown 解析器确认的顶层缩进代码，嵌套列表和围栏中的缩进仍归父块。
+      const content = listMarkdownParser.utils.escapeHtml(
+        token.content.replace(/\n$/u, ""),
+      );
+      output.push(
+        ...(await parseHTML(
+          `<pre><code data-language="text">${content}</code></pre>`,
+        )),
+      );
+      cursor = to;
+      continue;
+    }
     if (
       token.level === 0 &&
       token.type === "paragraph_open" &&

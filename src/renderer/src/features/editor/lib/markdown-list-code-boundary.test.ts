@@ -42,6 +42,33 @@ const source = [
 ].join("\n");
 
 describe("list and code block boundaries", () => {
+  it.each(["    ", "\t"])(
+    "preserves indented code starting with %j on an unrelated edit",
+    async (prefix) => {
+      const editor = BlockNoteEditor.create({ schema: editorSchema });
+      const source =
+        prefix + "const x = 1;\n" + prefix + "  <div> & *demo*\n\nOld\n";
+      editor.replaceBlocks(
+        editor.document,
+        await parseMarkdown(editor, source),
+      );
+      expect(editor.document[0]).toMatchObject({
+        type: "codeBlock",
+        content: [{ text: "const x = 1;\n  <div> & *demo*" }],
+      });
+      const baseline = await serializeMarkdown(editor, editor.document);
+      editor.updateBlock(editor.document[1], { content: "New" });
+      const saved = preserveMarkdownSource(
+        source,
+        baseline,
+        await serializeMarkdown(editor, editor.document),
+      );
+      expect(saved).toBe(source.replace("Old", "New"));
+      expect((await parseMarkdown(editor, saved))[0].content).toEqual(
+        editor.document[0].content,
+      );
+    },
+  );
   it("keeps list container annotations literal outside list heads", async () => {
     const editor = BlockNoteEditor.create({ schema: editorSchema });
     const marker = "<!-- keep-notes:empty-list-item -->";
