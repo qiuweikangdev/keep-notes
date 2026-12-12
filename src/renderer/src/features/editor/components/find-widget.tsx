@@ -20,6 +20,7 @@ import {
 
 import { Tooltip } from "@/components/ui/tooltip";
 import type { FindTextOptions } from "../lib/find-in-file";
+import "./find-widget.css";
 
 interface FindWidgetProps {
   isOpen: boolean;
@@ -54,6 +55,7 @@ interface FindWidgetPosition {
   top: number;
   right: number;
   maxWidth: number;
+  maxHeight: number;
 }
 
 function getFindWidgetPosition(anchor: HTMLElement): FindWidgetPosition {
@@ -62,6 +64,12 @@ function getFindWidgetPosition(anchor: HTMLElement): FindWidgetPosition {
     top: bounds.top + 8,
     right: Math.max(8, window.innerWidth - bounds.right + 8),
     maxWidth: Math.max(0, bounds.width - 16),
+    maxHeight: Math.max(
+      0,
+      Math.min(window.innerHeight, bounds.bottom) -
+        Math.max(0, bounds.top) -
+        16,
+    ),
   };
 }
 
@@ -79,7 +87,7 @@ function IconButton({
           type="button"
           aria-label={label}
           aria-pressed={isPressed}
-          className={`flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] focus-visible:z-[61] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--accent-color)] disabled:opacity-40 ${isPressed ? "bg-[var(--button-active-bg)] text-[var(--text-primary)]" : ""} ${className}`}
+          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] enabled:hover:bg-[var(--button-hover-bg)] enabled:hover:text-[var(--text-primary)] focus-visible:z-[61] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--accent-color)] disabled:opacity-40 ${isPressed ? "bg-[var(--button-active-bg)] text-[var(--text-primary)]" : ""} ${className}`}
           {...props}
         >
           {children}
@@ -114,7 +122,8 @@ function ToggleReplaceButton({
         <button
           type="button"
           aria-label={label}
-          className="flex w-7 shrink-0 items-center justify-center rounded-l-md border-r border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          aria-expanded={isReplaceOpen}
+          className="flex w-7 shrink-0 items-center justify-center rounded-l-md border-r border-[var(--border-color)] text-[var(--text-muted)] hover:bg-[var(--button-hover-bg)] hover:text-[var(--text-primary)] focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent-color)]"
           onClick={onToggleReplace}
         >
           {isReplaceOpen ? (
@@ -257,6 +266,7 @@ export function FindWidget({
           top: portalPosition.top,
           right: portalPosition.right,
           maxWidth: portalPosition.maxWidth,
+          maxHeight: portalPosition.maxHeight,
         }
       : { visibility: "hidden" }
     : undefined;
@@ -267,7 +277,7 @@ export function FindWidget({
         data-editor-find-ignore
         role="search"
         aria-label="文件内搜索与替换"
-        className={`${portalAnchor ? "fixed" : "absolute right-2 top-2"} z-50 flex w-[492px] max-w-[calc(100%-16px)] overflow-visible rounded-md border border-[var(--border-color)] bg-[var(--bg-secondary)] shadow-xl`}
+        className={`editor-find-widget ${portalAnchor ? "fixed" : "absolute right-2 top-2"} z-50 flex w-[492px] max-w-[calc(100%-16px)] max-h-[calc(100%-16px)] overflow-y-auto overscroll-contain rounded-md border border-[var(--border-color)] bg-[var(--bg-secondary)] shadow-xl`}
         style={portalStyle}
         onKeyDown={handleWidgetKeyDown}
         onPointerDown={(event) => event.stopPropagation()}
@@ -278,11 +288,14 @@ export function FindWidget({
         />
 
         <div className="min-w-0 flex-1 py-1">
-          <div className="flex h-7 items-center gap-1 px-1">
+          <div className="editor-find-row flex min-h-7 items-center gap-1 px-1">
             <input
               ref={inputRef}
               value={query}
               placeholder="查找"
+              aria-label="查找"
+              autoComplete="off"
+              spellCheck={false}
               className="h-6 min-w-0 flex-1 rounded border border-[var(--border-color)] bg-[var(--bg-primary)] px-2 text-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent-color)]"
               onChange={(event) => {
                 editingField.current = true;
@@ -313,7 +326,11 @@ export function FindWidget({
                 .*
               </IconButton>
             </div>
-            <span className="w-11 shrink-0 text-xs text-[var(--text-secondary)]">
+            <span
+              role="status"
+              aria-live="polite"
+              className="min-w-11 shrink-0 whitespace-nowrap text-center text-xs tabular-nums text-[var(--text-secondary)]"
+            >
               {resultText}
             </span>
             <IconButton
@@ -342,23 +359,30 @@ export function FindWidget({
             >
               <List className="h-4 w-4" />
             </IconButton>
-            <IconButton label="关闭搜索" onClick={onClose}>
+            <IconButton
+              className="editor-find-close"
+              label="关闭搜索"
+              onClick={onClose}
+            >
               <X className="h-4 w-4" />
             </IconButton>
           </div>
 
           {isReplaceOpen ? (
-            <div className="mt-0.5 flex h-7 items-center gap-1 px-1">
+            <div className="editor-replace-row mt-1 flex min-h-7 items-center gap-1 px-1">
               <input
                 value={replacement}
                 placeholder="替换"
+                aria-label="替换"
+                autoComplete="off"
+                spellCheck={false}
                 className="h-6 min-w-0 flex-1 rounded border border-transparent bg-[var(--bg-primary)] px-2 text-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent-color)]"
                 onChange={(event) => {
                   editingField.current = true;
                   onReplacementChange(event.target.value);
                 }}
               />
-              <div className="flex w-[172px] items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1">
                 <IconButton
                   label="替换当前匹配"
                   disabled={matchCount === 0}

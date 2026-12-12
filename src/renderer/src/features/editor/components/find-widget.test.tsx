@@ -84,6 +84,7 @@ describe("FindWidget", () => {
       top: "108px",
       right: "108px",
       maxWidth: "884px",
+      maxHeight: "584px",
     });
 
     bounds.mockReturnValue({
@@ -104,7 +105,21 @@ describe("FindWidget", () => {
       top: "128px",
       right: "58px",
       maxWidth: "734px",
+      maxHeight: "564px",
     });
+    bounds.mockReturnValue(new DOMRect(400, 120, 220, 105));
+    act(() => resizeCallback?.([], {} as ResizeObserver));
+    expect(widget).toHaveStyle({
+      maxWidth: "204px",
+      maxHeight: "89px",
+      right: "588px",
+    });
+    expect(screen.getByRole("textbox", { name: "查找" })).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("1/1");
+    expect(screen.getByRole("button", { name: "展开替换" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
   });
 
   it("navigates matches and exposes replace actions", async () => {

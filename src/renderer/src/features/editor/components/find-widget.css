@@ -1,0 +1,37 @@
+/* 分栏和浮窗使用各自实际宽度，不能按整个窗口选择断点。 */
+.editor-find-widget {
+  container: editor-find / inline-size;
+}
+
+@container editor-find (width < 400px) {
+  .editor-find-row,
+  .editor-replace-row {
+    flex-wrap: wrap;
+  }
+
+  .editor-find-row > input {
+    flex: 1 1 calc(100% - 28px);
+    order: -2;
+  }
+
+  .editor-find-close {
+    order: -1;
+  }
+
+  .editor-find-row > [role="status"] {
+    flex-grow: 1;
+  }
+}
+
+@container editor-find (width < 260px) {
+  .editor-find-row > [role="status"] {
+    min-width: min(44px, 100%);
+    overflow-wrap: anywhere;
+    white-space: normal;
+    max-width: 100%;
+  }
+
+  .editor-replace-row > input {
+    flex-basis: 80px;
+  }
+}
