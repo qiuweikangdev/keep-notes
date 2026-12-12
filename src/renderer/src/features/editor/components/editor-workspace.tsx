@@ -14,6 +14,7 @@ import {
   backgroundEditorSaveCoordinator,
   editorCache,
   editorSaveCoordinator,
+  flushEditorChange,
   richDocumentSessionManager,
   subscribeToEditorFile,
 } from "../lib/editor-runtime";
@@ -433,6 +434,8 @@ export function EditorWorkspace({
   );
 
   const getCurrentReplacementTab = useCallback(async () => {
+    // 分栏输入合并期间，先等草稿入库。冲突会打开新标签，此时不能替换旧文件。
+    if (tabMode === "source") await flushEditorChange(groupId, tabId);
     let currentTab = getCurrentTab();
     if (!currentTab) return null;
     if (
@@ -449,12 +452,16 @@ export function EditorWorkspace({
     }
     if (
       !currentTab ||
+      useEditorStore
+        .getState()
+        .panelGroups.find((group) => group.id === groupId)?.activeTabId !==
+        tabId ||
       getEditorDocumentPath(currentTab) !== tabDocumentPath ||
       currentTab.mode !== tabMode
     )
       return null;
     return currentTab;
-  }, [getCurrentTab, tabDocumentPath, tabMode]);
+  }, [getCurrentTab, tabDocumentPath, tabMode, groupId, tabId]);
 
   const replaceMatches = async (all: boolean) => {
     const currentTab = await getCurrentReplacementTab();

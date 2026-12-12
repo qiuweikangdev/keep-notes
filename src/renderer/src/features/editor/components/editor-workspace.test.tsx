@@ -12,6 +12,7 @@ import { useEditorStore } from "@/store/editor.store";
 import {
   backgroundEditorSaveCoordinator,
   editorSaveCoordinator,
+  flushEditorChange,
   richDocumentSessionManager,
   subscribeToEditorFile,
 } from "../lib/editor-runtime";
@@ -29,6 +30,7 @@ vi.mock("@/hooks/use-electron", () => ({
 }));
 
 vi.mock("../lib/editor-runtime", () => ({
+  flushEditorChange: vi.fn(async () => undefined),
   backgroundEditorSaveCoordinator: {
     cancel: vi.fn(),
   },
@@ -208,6 +210,28 @@ describe("EditorWorkspace split rich editor mount", () => {
     expect(source.value.slice(source.selectionStart, source.selectionEnd)).toBe(
       "protected",
     );
+  });
+
+  it("cancels replacement if a split edit moves the source draft to a new tab", async () => {
+    const state = useEditorStore.getState();
+    state.setTabMode("group-1", "tab-1", "source");
+    vi.mocked(flushEditorChange).mockImplementationOnce(async () => {
+      state.addTab("group-1");
+    });
+    render(<EditorWorkspace groupId="group-1" tabId="tab-1" />);
+    act(() => editorFindController.open("group-1", "tab-1"));
+    fireEvent.change(screen.getByPlaceholderText("查找"), {
+      target: { value: "Large" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "展开替换" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "替换全部匹配" }));
+    });
+    expect(flushEditorChange).toHaveBeenCalledWith("group-1", "tab-1");
+    expect(useEditorStore.getState().panelGroups[0].tabs[0].content).toBe(
+      "# Large\n",
+    );
+    expect(editorSaveCoordinator.schedule).not.toHaveBeenCalled();
   });
 
   it("opens source mode without rewriting trailing blank lines", () => {
