@@ -1,4 +1,4 @@
-import { useEditorStore } from "@/store/editor.store";
+import { useEditorStore, type EditorTab } from "@/store/editor.store";
 import {
   AlertCircle,
   CodeXml,
@@ -33,6 +33,7 @@ import {
   editorSplitPaintCoordinator,
   editorNavigationPaintCoordinator,
 } from "../lib/editor-performance";
+import { getEditorDocumentPath } from "../lib/editor-document-path";
 import { closeEditorTab } from "../lib/editor-tab-closing";
 import { selectTabBarSignature } from "../lib/editor-view-selectors";
 import {
@@ -46,6 +47,19 @@ interface EditorTabBarProps {
   groupId: string;
   reserveWindowActions?: boolean;
   reserveWindowNavigation?: boolean;
+}
+
+function matchesRenameTarget(
+  tab: EditorTab | undefined,
+  path: string | undefined,
+): tab is EditorTab {
+  // 待加载标签显示的是新文件名，但此时 filePath 仍可能指向旧文件。
+  return (
+    !!tab &&
+    tab.loadStatus !== "loading" &&
+    !tab.pendingFilePath &&
+    getEditorDocumentPath(tab) === path
+  );
 }
 
 function getFileNameWithoutExtension(filePath: string): string {
@@ -124,9 +138,18 @@ export function EditorTabBar({
     y: number;
     tabId: string | null;
     tabWidth: number | null;
+    renamePath?: string;
   } | null>(null);
   const [discardTabId, setDiscardTabId] = useState<string | null>(null);
-  const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = useState<{
+    id: string;
+    path: string;
+  } | null>(null);
+  const renamingTabId = renameTarget?.id;
+  const renameValid = matchesRenameTarget(
+    group?.tabs.find((tab) => tab.id === renamingTabId),
+    renameTarget?.path,
+  );
   const [renamingTabWidth, setRenamingTabWidth] = useState<number | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const renameInputRef = useRef<HTMLInputElement>(null);
@@ -245,11 +268,16 @@ export function EditorTabBar({
   }, [contextMenu]);
 
   useEffect(() => {
+    if (renamingTabId && !renameValid) {
+      isRenameCancelledRef.current = true;
+      setRenameTarget(null);
+      return;
+    }
     if (renamingTabId && renameInputRef.current) {
       renameInputRef.current.focus();
       renameInputRef.current.select();
     }
-  }, [renamingTabId]);
+  }, [renamingTabId, renameValid]);
 
   const handleTabClick = (tabId: string) => {
     if (
@@ -334,14 +362,17 @@ export function EditorTabBar({
   });
 
   // 右键菜单
-  const handleContextMenu = (e: React.MouseEvent, tabId: string | null) => {
+  const handleContextMenu = (e: React.MouseEvent, tab: EditorTab | null) => {
     e.preventDefault();
     e.stopPropagation();
     const tabWidth = e.currentTarget.getBoundingClientRect().width;
     setContextMenu({
       x: e.clientX,
       y: e.clientY,
-      tabId,
+      tabId: tab?.id ?? null,
+      renamePath: tab
+        ? (tab.pendingFilePath ?? getEditorDocumentPath(tab))
+        : undefined,
       tabWidth: tabWidth > 0 ? tabWidth : null,
     });
   };
@@ -354,7 +385,11 @@ export function EditorTabBar({
 
   const handleStartRename = () => {
     const tab = group?.tabs.find((item) => item.id === contextMenu?.tabId);
-    if (!tab) return;
+    if (
+      isRenameSubmittingRef.current ||
+      !matchesRenameTarget(tab, contextMenu?.renamePath)
+    )
+      return;
 
     isRenameCancelledRef.current = false;
     setRenamingTabWidth(contextMenu?.tabWidth ?? null);
@@ -363,7 +398,7 @@ export function EditorTabBar({
         ? getFileNameWithoutExtension(tab.filePath)
         : (tab.temporaryTitle ?? ""),
     );
-    setRenamingTabId(tab.id);
+    setRenameTarget({ id: tab.id, path: getEditorDocumentPath(tab) });
     setContextMenu(null);
   };
 
@@ -376,14 +411,22 @@ export function EditorTabBar({
       return;
     }
 
-    const tab = useEditorStore
-      .getState()
-      .panelGroups.find((item) => item.id === groupId)
-      ?.tabs.find((item) => item.id === renamingTabId);
+    // 编辑框、序列化和写盘可能跨越一次标签复用，提交前始终核对用户开始重命名的文档。
+    const readTarget = () => {
+      const current = useEditorStore
+        .getState()
+        .panelGroups.find((item) => item.id === groupId)
+        ?.tabs.find((item) => item.id === renamingTabId);
+      return !isRenameCancelledRef.current &&
+        matchesRenameTarget(current, renameTarget?.path)
+        ? current
+        : null;
+    };
+    const tab = readTarget();
     const filePath = tab?.filePath;
     const title = renameValue.trim();
     if (!tab || !title) {
-      setRenamingTabId(null);
+      setRenameTarget(null);
       return;
     }
 
@@ -391,12 +434,12 @@ export function EditorTabBar({
       if (title !== tab.temporaryTitle) {
         setTabTemporaryTitle(groupId, renamingTabId, title);
       }
-      setRenamingTabId(null);
+      setRenameTarget(null);
       return;
     }
 
     if (title === getFileNameWithoutExtension(filePath)) {
-      setRenamingTabId(null);
+      setRenameTarget(null);
       return;
     }
 
@@ -404,7 +447,10 @@ export function EditorTabBar({
     // 重命名前先写入待保存内容，避免自动保存任务重新创建旧文件。
     try {
       await flushEditorChange(groupId, renamingTabId);
-      if (!(await editorSaveCoordinator.flush(filePath))) {
+      if (!readTarget()) return;
+      const saved = await editorSaveCoordinator.flush(filePath);
+      if (!readTarget()) return;
+      if (!saved) {
         showAppToast("保存失败，文件尚未重命名。请重试保存后再重命名。");
         return;
       }
@@ -416,9 +462,10 @@ export function EditorTabBar({
       );
       if (result.code === CodeResult.Success && result.data) {
         const nextPath = buildRenamedFilePath(filePath, title);
+        const stillCurrent = readTarget();
         setTreeData(result.data.treeData);
         renameFilePath(filePath, nextPath);
-        setSelectedKey(nextPath);
+        if (stillCurrent) setSelectedKey(nextPath);
       } else if (result.message) {
         showAppToast(result.message);
       }
@@ -428,13 +475,14 @@ export function EditorTabBar({
       );
     } finally {
       isRenameSubmittingRef.current = false;
-      setRenamingTabId(null);
+      setRenameTarget(null);
     }
   }, [
     groupId,
     renameFilePath,
     renameItem,
     renameValue,
+    renameTarget,
     renamingTabId,
     setTabTemporaryTitle,
     setSelectedKey,
@@ -455,7 +503,7 @@ export function EditorTabBar({
       }
       if (event.key === "Escape") {
         isRenameCancelledRef.current = true;
-        setRenamingTabId(null);
+        setRenameTarget(null);
       }
     },
     [handleRenameConfirm],
@@ -576,11 +624,13 @@ export function EditorTabBar({
                     x: rect.left,
                     y: rect.bottom,
                     tabId: tab.id,
+                    renamePath:
+                      tab.pendingFilePath ?? getEditorDocumentPath(tab),
                     tabWidth: rect.width,
                   });
                 }
               }}
-              onContextMenu={(e) => handleContextMenu(e, tab.id)}
+              onContextMenu={(e) => handleContextMenu(e, tab)}
               onMouseEnter={(e) => {
                 if (!isActive) {
                   e.currentTarget.style.backgroundColor = "var(--hover-bg)";
@@ -729,6 +779,9 @@ export function EditorTabBar({
                   </MenuButton>
                   <MenuButton
                     icon={<Pencil className="h-3.5 w-3.5" />}
+                    disabled={
+                      !matchesRenameTarget(contextTab, contextMenu.renamePath)
+                    }
                     onClick={handleStartRename}
                   >
                     重命名

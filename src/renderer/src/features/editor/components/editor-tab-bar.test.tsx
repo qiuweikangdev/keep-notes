@@ -10,9 +10,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useEditorStore, type EditorTab } from "@/store/editor.store";
 import { useTreeStore } from "@/store/tree.store";
 import { useUIStore } from "@/store/ui.store";
+import { CodeResult } from "@/types";
 import { closeEditorTab } from "../lib/editor-tab-closing";
 import { EditorTabBar } from "./editor-tab-bar";
-import { editorSaveCoordinator } from "../lib/editor-runtime";
+import {
+  editorSaveCoordinator,
+  registerEditorChangeFlusher,
+} from "../lib/editor-runtime";
 import { showAppToast } from "@/lib/app-toast";
 
 const tabMocks = vi.hoisted(() => ({ renameItem: vi.fn() }));
@@ -140,6 +144,109 @@ describe("editor tab keyboard interaction", () => {
     expect(list.scrollLeft).toBe(80);
     expect(fireEvent.wheel(list, { deltaY: 50, cancelable: true })).toBe(true);
   });
+
+  it("allows renaming the displayed file only once its load completes", async () => {
+    const store = useEditorStore.getState();
+    store.beginTabLoad("group", "two", "/notes/next.md");
+    render(<EditorTabBar groupId="group" />);
+    fireEvent.contextMenu(screen.getByRole("tab", { name: "next.md" }));
+    const rename = screen.getByRole("menuitem", { name: "重命名" });
+    expect(rename).toBeDisabled();
+    act(() =>
+      store.completeTabLoad("group", "two", "/notes/next.md", "Loaded"),
+    );
+    expect(rename).toBeEnabled();
+    fireEvent.click(rename);
+    const input = screen.getByRole("textbox", { name: "重命名文件" });
+    expect(input).toHaveValue("next");
+    fireEvent.change(input, { target: { value: "changed" } });
+    tabMocks.renameItem.mockResolvedValueOnce({
+      code: CodeResult.Success,
+      data: { treeData: [] },
+    });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+    });
+    expect(tabMocks.renameItem).toHaveBeenCalledWith(
+      "/notes/next.md",
+      "changed",
+      expect.anything(),
+    );
+    expect(useEditorStore.getState().panelGroups[0].tabs[1].filePath).toBe(
+      "/notes/changed.md",
+    );
+  });
+
+  it("keeps the newly opened file selected when the original rename finishes", async () => {
+    const store = useEditorStore.getState();
+    render(<EditorTabBar groupId="group" />);
+    fireEvent.contextMenu(screen.getByRole("tab", { name: "one.md" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "重命名" }));
+    const input = screen.getByRole("textbox", { name: "重命名文件" });
+    fireEvent.change(input, { target: { value: "renamed" } });
+    tabMocks.renameItem.mockImplementationOnce(async () => {
+      store.beginTabLoad("group", "one", "/notes/new.md");
+      store.completeTabLoad("group", "one", "/notes/new.md", "Other file");
+      useTreeStore.getState().setSelectedKey("/notes/new.md");
+      return { code: CodeResult.Success, data: { treeData: [] } };
+    });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+    });
+    expect(useTreeStore.getState().selectedKey).toBe("/notes/new.md");
+    expect(useEditorStore.getState().panelGroups[0].tabs[0].filePath).toBe(
+      "/notes/new.md",
+    );
+  });
+
+  it.each(["menu", "input", "serialization", "write"])(
+    "cancels a stale rename when the tab changes document during %s",
+    async (stage) => {
+      const store = useEditorStore.getState();
+      const replace = () => {
+        store.beginTabLoad("group", "two", "/notes/new.md");
+        store.completeTabLoad("group", "two", "/notes/new.md", "Other file");
+      };
+      render(<EditorTabBar groupId="group" />);
+      fireEvent.contextMenu(screen.getByRole("tab", { name: "two.md" }));
+      const rename = screen.getByRole("menuitem", { name: "重命名" });
+      if (stage === "menu") {
+        act(replace);
+        expect(rename).toBeDisabled();
+        return;
+      }
+      fireEvent.click(rename);
+      const input = screen.getByRole("textbox", { name: "重命名文件" });
+      fireEvent.change(input, { target: { value: "changed" } });
+      const unregister = registerEditorChangeFlusher(
+        "group",
+        "two",
+        async () => {
+          if (stage === "serialization") replace();
+        },
+      );
+      const flush = vi
+        .spyOn(editorSaveCoordinator, "flush")
+        .mockImplementationOnce(async () => {
+          if (stage === "write") replace();
+          return true;
+        });
+      try {
+        if (stage === "input") act(replace);
+        await act(async () => {
+          fireEvent.keyDown(input, { key: "Enter" });
+        });
+        expect(tabMocks.renameItem).not.toHaveBeenCalled();
+        expect(input).not.toBeInTheDocument();
+        expect(flush).toHaveBeenCalledTimes(stage === "write" ? 1 : 0);
+        expect(useEditorStore.getState().panelGroups[0].tabs[1].filePath).toBe(
+          "/notes/new.md",
+        );
+      } finally {
+        unregister();
+      }
+    },
+  );
 
   it("keeps the original file path when saving before a rename fails", async () => {
     vi.spyOn(editorSaveCoordinator, "flush").mockResolvedValueOnce(false);
