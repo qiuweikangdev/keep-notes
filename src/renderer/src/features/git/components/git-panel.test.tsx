@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render as baseRender,
@@ -10,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DragResizeProvider } from "@/components/drag-resize-provider";
 import { CodeResult } from "@/types";
+import { useUIStore } from "@/store/ui.store";
 import { notifyGitStatusChange } from "../lib/git-status-change";
 import { GitPanel } from "./git-panel";
 
@@ -55,6 +57,7 @@ const treeStoreMock = vi.hoisted(() => ({
 }));
 
 const diffStoreMock = vi.hoisted(() => ({
+  isOpen: false,
   openDiff: vi.fn(),
   closeDiff: vi.fn(),
   updateContent: vi.fn(),
@@ -203,6 +206,48 @@ describe("GitPanel", () => {
 
   afterEach(() => {
     cleanup();
+    diffStoreMock.isOpen = false;
+    useUIStore.setState({ isSettingsOpen: false });
+  });
+
+  it("loops Git focus, defers Escape to the front dialog and restores the opener", async () => {
+    const onClose = vi.fn();
+    const panel = (open: boolean) => (
+      <>
+        <button>打开面板</button>
+        <GitPanel isOpen={open} onClose={onClose} />
+      </>
+    );
+    const { rerender } = render(panel(false));
+    const opener = screen.getByText("打开面板");
+    opener.focus();
+    rerender(panel(true));
+    await screen.findByText("changed.md");
+    const first = screen.getByRole("button", { name: "关闭" });
+    const last = screen.getByRole("button", { name: "提交并推送" });
+    first.focus();
+    fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+    expect(last).toHaveFocus();
+    fireEvent.keyDown(last, { key: "Tab" });
+    expect(first).toHaveFocus();
+    fireEvent.keyDown(first, { key: "Escape", keyCode: 229 });
+    diffStoreMock.isOpen = true;
+    rerender(panel(true));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    rerender(panel(false));
+    expect(opener).toHaveFocus();
+  });
+
+  it("closes the Git portal and comparison on navigation to settings", async () => {
+    const onClose = vi.fn();
+    render(<GitPanel isOpen onClose={onClose} />);
+    await screen.findByText("changed.md");
+    diffStoreMock.closeDiff.mockClear();
+    act(() => useUIStore.setState({ isSettingsOpen: true }));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(diffStoreMock.closeDiff).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("uses responsive shared geometry for the main Git surface", async () => {

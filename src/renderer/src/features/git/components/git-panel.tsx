@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import { useElectron } from "@/hooks/use-electron";
 import { flushGitWorkingTree } from "@/features/editor/lib/git-working-tree";
 import { useTreeStore } from "@/store/tree.store";
+import { useUIStore } from "@/store/ui.store";
 import { useEditorStore } from "@/store/editor.store";
 import { useDiffStore } from "@/store/diff.store";
 import { showNoDiffContentToast } from "@/features/diff/lib/diff-toast";
@@ -299,7 +300,23 @@ function CreateBranchDialog({
   );
 }
 
-export function GitPanel({ isOpen, onClose }: GitPanelProps) {
+function containGitDialogFocus(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.key !== "Tab" || event.defaultPrevented) return;
+  // 主面板使用自定义 Portal，焦点到达两端时在当前弹窗内循环。
+  const controls = event.currentTarget.querySelectorAll<HTMLElement>(
+    'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
+  );
+  const first = controls[0];
+  const last = controls[controls.length - 1];
+  if (!first || !last) return;
+  if (event.target !== (event.shiftKey ? first : last)) return;
+  event.preventDefault();
+  (event.shiftKey ? last : first).focus();
+}
+
+export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
+  const settingsOpen = useUIStore((state) => state.isSettingsOpen);
+  const isOpen = requestedOpen && !settingsOpen;
   const {
     detectGitRepo,
     getBranches,
@@ -365,6 +382,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
   const openDiff = useDiffStore((state) => state.openDiff);
   const closeDiff = useDiffStore((state) => state.closeDiff);
+  const isDiffOpen = useDiffStore((state) => state.isOpen);
   const updateContent = useDiffStore((state) => state.updateContent);
 
   const currentDir = treeRoot?.key || "";
@@ -486,8 +504,15 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
   }, [getCurrentDir, detectGitRepo, getBranches, refreshGitStatus]);
 
   useEffect(() => {
+    // 设置路由隐藏工作区时，挂在 body 上的弹窗也必须随之退出。
+    if (!requestedOpen || !settingsOpen) return;
+    closeDiff();
+    onClose();
+  }, [requestedOpen, settingsOpen, closeDiff, onClose]);
+
+  useEffect(() => {
     if (isOpen) {
-      previousFocusedElementRef.current =
+      previousFocusedElementRef.current ??=
         document.activeElement instanceof HTMLElement
           ? document.activeElement
           : null;
@@ -496,9 +521,9 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
       return;
     }
 
-    previousFocusedElementRef.current?.focus();
+    if (!settingsOpen) previousFocusedElementRef.current?.focus();
     previousFocusedElementRef.current = null;
-  }, [isOpen, resetPanelState, loadGitInfo]);
+  }, [isOpen, resetPanelState, loadGitInfo, settingsOpen]);
 
   useEffect(() => {
     if (!isMainDialogOpen || activeTab !== "changes") return;
@@ -509,13 +534,27 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
     if (!isOpen) return;
 
     const handleEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing) return;
-      if (showCreateBranch || confirmDialog.open) return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229
+      )
+        return;
+      if (
+        showCreateBranch ||
+        confirmDialog.open ||
+        branchToDelete ||
+        isDiffOpen
+      )
+        return;
       // 分支名称输入框会自行处理 Escape，用它保留当前浮层便于继续操作。
       if (renamingBranchName) return;
 
       if (showBranchList) {
+        event.preventDefault();
         setShowBranchList(false);
+        branchMenuRef.current?.querySelector("button")?.focus();
         setRenamingBranchName("");
         setBranchNameDraft("");
         return;
@@ -529,6 +568,8 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
     return () => document.removeEventListener("keydown", handleEscape);
   }, [
     confirmDialog.open,
+    branchToDelete,
+    isDiffOpen,
     isOpen,
     onClose,
     renamingBranchName,
@@ -1936,6 +1977,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
       >
         <div
           data-git-dialog="not-repository"
+          onKeyDown={containGitDialogFocus}
           role="dialog"
           aria-modal="true"
           aria-labelledby="git-not-repository-title"
@@ -1963,6 +2005,8 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
             <button
               type="button"
               onClick={onClose}
+              aria-label="关闭"
+              autoFocus
               data-theme-control="true"
               className="rounded-lg p-1"
               style={{ color: "var(--text-muted)" }}
@@ -1997,6 +2041,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
       <div
         ref={contentRef}
         data-git-dialog="main"
+        onKeyDown={containGitDialogFocus}
         role="dialog"
         aria-modal="true"
         aria-labelledby="git-panel-title"
