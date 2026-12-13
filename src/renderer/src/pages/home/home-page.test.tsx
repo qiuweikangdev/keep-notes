@@ -324,6 +324,20 @@ describe("HomePage", () => {
     ).toHaveLength(8);
   });
 
+  it.each(["closed", "staged"] as const)(
+    "dismisses stale discard confirmation when the diff is %s",
+    (change) => {
+      const { rerender } = render(<HomePage />);
+      fireEvent.click(screen.getByRole("button", { name: "放弃当前文件更改" }));
+      expect(screen.getByText("确认放弃更改")).toBeInTheDocument();
+      if (change === "closed") diffStateMock.isOpen = false;
+      else diffStateMock.source = "staged";
+      rerender(<HomePage />);
+      expect(screen.queryByText("确认放弃更改")).not.toBeInTheDocument();
+      expect(discardFileChangesMock).not.toHaveBeenCalled();
+    },
+  );
+
   it("does not offer to discard hidden worktree edits from an index diff", () => {
     diffStateMock.source = "staged";
     render(<HomePage />);

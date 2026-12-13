@@ -214,6 +214,17 @@ function HomePageContent() {
     setConfirmDiscardOpen(open);
   }, []);
 
+  useEffect(() => {
+    // 差异关闭、切换来源或切换文档后，旧的确认不能作用于新内容。
+    if (confirmDiscardOpenRef.current) handleConfirmDiscardOpenChange(false);
+  }, [
+    isOpen,
+    diffSource,
+    filePath,
+    repositoryRoot,
+    handleConfirmDiscardOpenChange,
+  ]);
+
   const handleConfirmDiscard = async () => {
     // 二次确认后再判断是否存在可放弃内容，避免提前跳过确认弹窗。
     if (areDiffContentsEqual(oldContent, newContent)) {
