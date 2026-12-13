@@ -1471,7 +1471,9 @@ describe("GitPanel", () => {
     fireEvent.click(screen.getByLabelText("放弃所有更改"));
     expect(await screen.findByText("确认放弃更改")).toBeInTheDocument();
     expect(
-      screen.getByText("确定要放弃所有未暂存的更改吗？"),
+      screen.getByText(
+        "确定要放弃所有未暂存的更改吗？其中 1 个未跟踪文件将被删除。",
+      ),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "确定" }));
@@ -1487,6 +1489,44 @@ describe("GitPanel", () => {
       "/notes",
       ["changed.md"],
     );
+  });
+
+  it("does not allow a filename to select all unstaged files", async () => {
+    const name = "__ALL_GIT_CHANGES__";
+    const initial = await electronMocks.getGitStatus();
+    electronMocks.getGitStatus.mockResolvedValueOnce({
+      ...initial,
+      data: { ...initial.data, modified: [name, "other.md"] },
+    });
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    const row = (await screen.findByText(name)).closest<HTMLElement>(
+      '[role="button"]',
+    )!;
+    fireEvent.click(within(row).getByLabelText("放弃更改"));
+    fireEvent.click(await screen.findByRole("button", { name: "确定" }));
+    await waitFor(() =>
+      expect(electronMocks.discardWorkingTreeFiles).toHaveBeenCalledWith(
+        "/notes",
+        [name],
+      ),
+    );
+  });
+
+  it("cancels bulk discard if the file list changes while the dialog is open", async () => {
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    await screen.findByText("changed.md");
+    fireEvent.click(screen.getByLabelText("放弃所有更改"));
+    await screen.findByText("确认放弃更改");
+    const initial = await electronMocks.getGitStatus.mock.results[0].value;
+    electronMocks.getGitStatus.mockResolvedValueOnce({
+      ...initial,
+      data: { ...initial.data, not_added: ["late.md"] },
+    });
+    notifyGitStatusChange("/notes");
+    await screen.findByText("late.md");
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    await screen.findByText(/文件状态已变化/);
+    expect(electronMocks.discardWorkingTreeFiles).not.toHaveBeenCalled();
   });
 
   it("reports partial failures and refreshes status once for a batch discard", async () => {

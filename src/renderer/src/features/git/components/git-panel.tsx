@@ -68,8 +68,6 @@ interface GitPanelProps {
 const normalizePanelGitPath = (filePath: string) =>
   filePath.replace(/\\/g, "/");
 
-const DISCARD_ALL_CHANGES = "__ALL_GIT_CHANGES__";
-
 type GitPanelTab = "changes" | "history";
 type GitFooterOperation = "pull" | "push" | "commit" | "commit-and-push";
 type GitChangeSection = "staged" | "unstaged";
@@ -374,10 +372,12 @@ function GitWorkspacePanel({
     type: "success" | "error";
     text: string;
   } | null>(null);
-  const [confirmDialog, setConfirmDialog] = useState<{
-    open: boolean;
-    filePath: string;
-  }>({ open: false, filePath: "" });
+  const [discardRequest, setDiscardRequest] = useState<{
+    kind: "all" | "directory" | "file";
+    files: string[];
+    description: string;
+    snapshot: typeof gitStatus;
+  } | null>(null);
   const [treeView, setTreeView] = useState(false);
   const [activeTab, setActiveTab] = useState<GitPanelTab>("changes");
   const [expandedSections, setExpandedSections] = useState({
@@ -448,7 +448,7 @@ function GitWorkspacePanel({
     setBranchNameDraft("");
     setBranchToDelete("");
     setMessage(null);
-    setConfirmDialog({ open: false, filePath: "" });
+    setDiscardRequest(null);
     setTreeView(false);
     setActiveTab("changes");
     setExpandedSections({ staged: true, unstaged: true });
@@ -542,12 +542,7 @@ function GitWorkspacePanel({
         event.keyCode === 229
       )
         return;
-      if (
-        showCreateBranch ||
-        confirmDialog.open ||
-        branchToDelete ||
-        isDiffOpen
-      )
+      if (showCreateBranch || discardRequest || branchToDelete || isDiffOpen)
         return;
       // 分支名称输入框会自行处理 Escape，用它保留当前浮层便于继续操作。
       if (renamingBranchName) return;
@@ -568,7 +563,7 @@ function GitWorkspacePanel({
     document.addEventListener("keydown", handleEscape);
     return () => document.removeEventListener("keydown", handleEscape);
   }, [
-    confirmDialog.open,
+    discardRequest,
     branchToDelete,
     isDiffOpen,
     isOpen,
@@ -1055,11 +1050,6 @@ function GitWorkspacePanel({
     ],
   );
 
-  // 放弃更改 - 打开确认弹窗
-  const handleDiscardChanges = useCallback((filePath: string) => {
-    setConfirmDialog({ open: true, filePath });
-  }, []);
-
   const {
     allFilePaths,
     stagedFilePaths,
@@ -1151,17 +1141,6 @@ function GitWorkspacePanel({
     ],
   );
 
-  // 获取目录下所有文件路径
-  const getFilesInDir = useCallback(
-    (dirPath: string): string[] => {
-      const normalizedDir = normalizePanelGitPath(dirPath);
-      return allFilePaths.filter((filePath) =>
-        normalizePanelGitPath(filePath).startsWith(normalizedDir + "/"),
-      );
-    },
-    [allFilePaths],
-  );
-
   // 切换目录下所有文件的暂存状态
   const toggleDirStaging = useCallback(
     async (dirPath: string, section: GitChangeSection) => {
@@ -1245,44 +1224,53 @@ function GitWorkspacePanel({
     [getCurrentDir, unstageFiles, refreshGitStatus],
   );
 
-  // 放弃目录下所有文件的更改
-  const handleDiscardDirChanges = useCallback(
-    (dirPath: string) => {
-      const unstagedPathSet = new Set(
-        unstagedFilePaths.map(normalizePanelGitPath),
-      );
-      const files = getFilesInDir(dirPath).filter((filePath) =>
-        unstagedPathSet.has(normalizePanelGitPath(filePath)),
-      );
-      if (files.length === 0) return;
-      setConfirmDialog({ open: true, filePath: dirPath + "/*" });
-    },
-    [getFilesInDir, unstagedFilePaths],
-  );
+  // 在弹窗打开时固定操作类型和文件列表，任何合法文件名都不能代表“全部”。
+  const requestDiscard = (kind: "all" | "directory" | "file", path = "") => {
+    const files =
+      kind === "all"
+        ? unstagedFilePaths
+        : kind === "directory"
+          ? unstagedFilePaths.filter((file) =>
+              normalizePanelGitPath(file).startsWith(path + "/"),
+            )
+          : [path];
+    if (!files.length || !gitStatus) return;
+    const untracked = new Set(gitStatus.not_added.map(normalizePanelGitPath));
+    const untrackedCount = files.filter((file) =>
+      untracked.has(normalizePanelGitPath(file)),
+    ).length;
+    const subject =
+      kind === "all"
+        ? "所有未暂存的更改"
+        : kind === "directory"
+          ? `目录 "${path}" 下的未暂存更改`
+          : `"${path}" 的工作区更改`;
+    const warning = untrackedCount
+      ? `其中 ${untrackedCount} 个未跟踪文件将被删除。`
+      : "";
+    setDiscardRequest({
+      kind,
+      files,
+      description: `确定要放弃${subject}吗？${warning}`,
+      snapshot: gitStatus,
+    });
+  };
 
-  const handleDiscardAllChanges = useCallback(() => {
-    if (unstagedFilePaths.length === 0) return;
-    setConfirmDialog({ open: true, filePath: DISCARD_ALL_CHANGES });
-  }, [unstagedFilePaths.length]);
-
-  // 确认放弃更改
   const confirmDiscardChanges = useCallback(async () => {
-    const filePath = confirmDialog.filePath;
+    if (!discardRequest) return;
+    setDiscardRequest(null);
+    const { files, kind, snapshot } = discardRequest;
     const dir = getCurrentDir();
-    if (!dir) return;
-
-    setConfirmDialog({ open: false, filePath: "" });
-
-    const all = filePath === DISCARD_ALL_CHANGES;
-    const directory = filePath.endsWith("/*");
-    const files = all
-      ? unstagedFilePaths
-      : directory
-        ? unstagedFilePaths.filter((file) =>
-            normalizePanelGitPath(file).startsWith(filePath.slice(0, -1)),
-          )
-        : [filePath];
-    if (!files.length) return;
+    if (
+      !dir ||
+      snapshot !== gitStatus ||
+      statusRefreshing ||
+      statusFailed ||
+      loading
+    ) {
+      showMessage("error", "文件状态已变化，请核对后重新确认。");
+      return;
+    }
 
     try {
       setWriting(true);
@@ -1294,9 +1282,9 @@ function GitWorkspacePanel({
       } else {
         showMessage(
           "success",
-          all
+          kind === "all"
             ? "已放弃所有更改"
-            : directory
+            : kind === "directory"
               ? "已放弃目录下所有更改"
               : "已放弃更改",
         );
@@ -1309,11 +1297,14 @@ function GitWorkspacePanel({
       setWriting(false);
     }
   }, [
-    confirmDialog,
+    discardRequest,
+    gitStatus,
+    statusRefreshing,
+    statusFailed,
+    loading,
     getCurrentDir,
     discardWorkingTreeFiles,
     refreshGitStatus,
-    unstagedFilePaths,
   ]);
 
   const renderStatusBadge = (badge: GitStatusBadge | null | undefined) => {
@@ -1375,7 +1366,7 @@ function GitWorkspacePanel({
             type="button"
             onClick={(event) => {
               event.stopPropagation();
-              handleDiscardChanges(filePath);
+              requestDiscard("file", filePath);
             }}
             data-theme-control="true"
             className="rounded p-1 transition-colors hover:bg-[var(--hover-bg)]"
@@ -1523,7 +1514,7 @@ function GitWorkspacePanel({
             <GitPanelTooltip label="放弃目录更改" side="bottom">
               <button
                 type="button"
-                onClick={() => handleDiscardDirChanges(node.path)}
+                onClick={() => requestDiscard("directory", node.path)}
                 data-theme-control="true"
                 className="ml-2 rounded p-1 opacity-0 transition-colors transition-opacity hover:bg-[var(--hover-bg)] group-hover:opacity-100 group-focus-within:opacity-100"
                 style={{ color: "var(--text-muted)" }}
@@ -1597,7 +1588,7 @@ function GitWorkspacePanel({
               <GitPanelTooltip label="放弃所有更改" side="bottom" align="end">
                 <button
                   type="button"
-                  onClick={handleDiscardAllChanges}
+                  onClick={() => requestDiscard("all")}
                   data-theme-control="true"
                   className="rounded p-1 transition-colors hover:bg-[var(--hover-bg)]"
                   style={{ color: "var(--text-muted)" }}
@@ -2622,20 +2613,12 @@ function GitWorkspacePanel({
 
       {/* 确认放弃更改弹窗 */}
       <ConfirmDialog
-        open={confirmDialog.open}
-        onOpenChange={(open) =>
-          setConfirmDialog({ open, filePath: confirmDialog.filePath })
-        }
+        open={!!discardRequest}
+        onOpenChange={(open) => {
+          if (!open) setDiscardRequest(null);
+        }}
         title="确认放弃更改"
-        description={
-          confirmDialog.filePath === DISCARD_ALL_CHANGES
-            ? "确定要放弃所有未暂存的更改吗？"
-            : `确定要放弃 ${
-                confirmDialog.filePath.endsWith("/*")
-                  ? `目录 "${confirmDialog.filePath.slice(0, -2)}" 下的未暂存更改`
-                  : `"${confirmDialog.filePath}" 的工作区更改`
-              } 吗？`
-        }
+        description={discardRequest?.description ?? ""}
         variant="warning"
         confirmText="确定"
         onConfirm={confirmDiscardChanges}
