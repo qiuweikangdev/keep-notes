@@ -1,4 +1,5 @@
-import type { PropsWithChildren } from "react";
+import type { ComponentProps, PropsWithChildren } from "react";
+import type { TitleBar } from "@/components/layout/title-bar";
 import {
   act,
   cleanup,
@@ -27,11 +28,13 @@ const diffStateMock = vi.hoisted(() => ({
   newContent: "# new",
 }));
 const editorTabActionsMock = vi.hoisted(() => ({
+  showGitActions: false,
+  handleDiff: vi.fn(),
   handleOpenFloatingWindow: vi.fn(),
   onNewTab: vi.fn(),
   onSplitRight: vi.fn(),
   onSplitDown: vi.fn(),
-  tab: null,
+  tab: null as { filePath: string; loadStatus?: string } | null,
 }));
 
 vi.mock("react-resizable-panels", () => ({
@@ -111,7 +114,18 @@ vi.mock("@/components/layout/sidebar", () => ({
 }));
 
 vi.mock("@/components/layout/title-bar", () => ({
-  TitleBar: () => <div>TitleBar</div>,
+  TitleBar: ({ editorActions }: ComponentProps<typeof TitleBar>) => (
+    <div>
+      {editorActions?.gitActions && (
+        <>
+          <button onClick={editorActions.gitActions.onDiff}>比较差异</button>
+          <button onClick={editorActions.gitActions.onRequestDiscard}>
+            放弃更改
+          </button>
+        </>
+      )}
+    </div>
+  ),
 }));
 
 vi.mock("@/hooks/use-panel", () => ({
@@ -206,6 +220,8 @@ function render(
 describe("HomePage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    editorTabActionsMock.tab = null;
+    editorTabActionsMock.showGitActions = false;
     dialogRootStateMock.onOpenChange = null;
     diffStateMock.isOpen = true;
     diffStateMock.source = "worktree";
@@ -277,6 +293,51 @@ describe("HomePage", () => {
     } finally {
       useEditorStore.setState({ appearance });
     }
+  });
+
+  it("只在当前标签是仓库内已加载的文件时提供 Git 操作", () => {
+    diffStateMock.isOpen = false;
+    editorTabActionsMock.tab = { filePath: "D:\\notes\\draft.md" };
+    const { rerender } = render(<HomePage />);
+    expect(screen.queryByText("比较差异")).not.toBeInTheDocument();
+    expect(screen.queryByText("放弃更改")).not.toBeInTheDocument();
+
+    editorTabActionsMock.showGitActions = true;
+    editorTabActionsMock.tab.loadStatus = "loading";
+    rerender(<HomePage />);
+    expect(screen.queryByText("放弃更改")).not.toBeInTheDocument();
+
+    editorTabActionsMock.tab = { filePath: "D:\\notes-old\\draft.md" };
+    rerender(<HomePage />);
+    expect(screen.queryByText("比较差异")).not.toBeInTheDocument();
+    expect(screen.queryByText("放弃更改")).not.toBeInTheDocument();
+  });
+
+  it("通过标签页比较差异，确认放弃时仍只处理点击时的文件", async () => {
+    diffStateMock.isOpen = false;
+    diffStateMock.newContent = diffStateMock.oldContent;
+    editorTabActionsMock.showGitActions = true;
+    editorTabActionsMock.tab = { filePath: "D:\\notes\\draft.md" };
+    discardFileChangesMock.mockResolvedValue({ success: true });
+    const { rerender } = render(<HomePage />);
+
+    fireEvent.click(screen.getByText("比较差异"));
+    expect(editorTabActionsMock.handleDiff).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByText("放弃更改"));
+    expect(screen.getByText(/draft\.md.*文件将被删除/)).toBeInTheDocument();
+    expect(discardFileChangesMock).not.toHaveBeenCalled();
+
+    editorTabActionsMock.tab = { filePath: "D:\\notes\\another.md" };
+    rerender(<HomePage />);
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(discardFileChangesMock).toHaveBeenCalledWith(
+      "D:\\notes",
+      "D:\\notes\\draft.md",
+      expect.anything(),
+      { skipChangeCheck: false },
+    );
+    expect(closeDiff).not.toHaveBeenCalled();
   });
 
   it("renders the diff popup through the Radix dialog root", () => {

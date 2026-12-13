@@ -225,6 +225,7 @@ describe("TitleBar", () => {
 
   it("exposes editor actions in the minimal-layout more menu", async () => {
     const user = userEvent.setup();
+    const gitActions = { onDiff: vi.fn(), onRequestDiscard: vi.fn() };
     testState.appearance = {
       ...testState.appearance,
       showTitleBarQuickLauncher: true,
@@ -254,6 +255,7 @@ describe("TitleBar", () => {
           onModeToggle: testState.onModeToggle,
           onSplitRight: testState.onSplitRight,
           onSplitDown: testState.onSplitDown,
+          gitActions,
         }}
       />,
     );
@@ -274,6 +276,8 @@ describe("TitleBar", () => {
       "向右拆分",
       "向下拆分",
       "Git 操作",
+      "比较差异",
+      "放弃更改",
       "提醒事项",
       "浮动窗口",
       "设置",
@@ -299,6 +303,15 @@ describe("TitleBar", () => {
     await user.click(screen.getByRole("button", { name: "更多操作" }));
     await user.click(screen.getByRole("menuitem", { name: "向下拆分" }));
     expect(testState.onSplitDown).toHaveBeenCalledOnce();
+
+    await user.click(screen.getByRole("button", { name: "更多操作" }));
+    await user.click(screen.getByRole("menuitem", { name: "比较差异" }));
+    expect(gitActions.onDiff).toHaveBeenCalledOnce();
+    expect(gitActions.onRequestDiscard).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "更多操作" }));
+    await user.click(screen.getByRole("menuitem", { name: "放弃更改" }));
+    expect(gitActions.onRequestDiscard).toHaveBeenCalledOnce();
   });
 
   it("hides split actions without an active tab and opens a floating window", async () => {

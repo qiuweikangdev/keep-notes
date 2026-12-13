@@ -7,6 +7,8 @@ import {
   Moon,
   Search,
   GitBranch,
+  GitCompare,
+  Undo2,
   ArrowLeft,
   ArrowRight,
   Bell,
@@ -71,6 +73,10 @@ interface TitleBarProps {
     onModeToggle: () => void;
     onSplitRight: () => void;
     onSplitDown: () => void;
+    gitActions?: {
+      onDiff: () => void;
+      onRequestDiscard: () => void;
+    };
   };
 }
 
@@ -624,8 +630,10 @@ export function TitleBar({
                 <DropdownMenu.Content
                   align="end"
                   sideOffset={6}
-                  className="z-[9999] min-w-[160px] rounded-lg border p-1 shadow-lg"
+                  className="z-[9999] min-w-[160px] overflow-y-auto rounded-lg border p-1 shadow-lg"
                   style={{
+                    maxHeight:
+                      "var(--radix-dropdown-menu-content-available-height)",
                     backgroundColor: "var(--bg-primary)",
                     borderColor: "var(--border-color)",
                   }}
@@ -759,6 +767,27 @@ export function TitleBar({
                           <GitBranch className="h-4 w-4" />
                           <span>Git 操作</span>
                         </DropdownMenu.Item>
+                      )}
+                      {editorActions.gitActions && (
+                        <>
+                          <DropdownMenu.Item
+                            className="flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none data-[highlighted]:bg-[var(--selection-row-hover)]"
+                            style={{ color: "var(--text-primary)" }}
+                            onSelect={editorActions.gitActions.onDiff}
+                          >
+                            <GitCompare className="h-4 w-4" />
+                            <span>比较差异</span>
+                          </DropdownMenu.Item>
+                          <DropdownMenu.Item
+                            className="flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none data-[highlighted]:bg-[var(--selection-row-hover)]"
+                            style={{ color: "var(--text-primary)" }}
+                            onSelect={editorActions.gitActions.onRequestDiscard}
+                          >
+                            <Undo2 className="h-4 w-4" />
+                            <span>放弃更改</span>
+                          </DropdownMenu.Item>
+                          <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-color)]" />
+                        </>
                       )}
                       <DropdownMenu.Item
                         className="flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none data-[highlighted]:bg-[var(--selection-row-hover)]"
