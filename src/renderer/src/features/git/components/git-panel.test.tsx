@@ -660,22 +660,43 @@ describe("GitPanel", () => {
           rejectStatus = reject;
         }),
     );
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      fireEvent.click(screen.getByRole("button", { name: "推送" }));
-      expect(await screen.findByText("推送成功")).toBeInTheDocument();
-      expect(screen.getByText("正在更新文件状态…")).toBeInTheDocument();
-      rejectStatus!(new Error("status unavailable"));
-      await waitFor(() =>
-        expect(
-          screen.queryByRole("status", { name: "Git 操作进行中" }),
-        ).not.toBeInTheDocument(),
-      );
-      expect(screen.getByText("推送成功")).toBeInTheDocument();
-      expect(screen.queryByText("推送失败")).not.toBeInTheDocument();
-    } finally {
-      warn.mockRestore();
-    }
+    fireEvent.click(screen.getByRole("button", { name: "推送" }));
+    expect(await screen.findByText("推送成功")).toBeInTheDocument();
+    expect(screen.getByText("正在更新文件状态…")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("status", { name: "Git 操作进行中" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "推送" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "提交" })).toBeDisabled();
+    expect(screen.getByLabelText("提交信息")).not.toHaveAttribute("readonly");
+    rejectStatus!(new Error("status unavailable"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "文件状态刷新失败",
+    );
+    expect(screen.getByText("推送成功")).toBeInTheDocument();
+    expect(screen.queryByText("推送失败")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "推送" })).toBeDisabled();
+    expect(screen.getByText("changed.md").closest("[inert]")).not.toBeNull();
+  });
+
+  it("releases the combined operation before a slow status scan finishes", async () => {
+    electronMocks.commitChanges.mockResolvedValueOnce({
+      code: CodeResult.Success,
+    });
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    await screen.findByText("changed.md");
+    electronMocks.getGitStatus.mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.click(screen.getByRole("button", { name: "提交并推送" }));
+    await screen.findByText("提交并推送成功");
+    expect(
+      screen.queryByRole("status", { name: "Git 操作进行中" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("status", { name: "正在刷新文件状态" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "提交并推送" })).toBeDisabled();
+    expect(electronMocks.getGitStatus).toHaveBeenCalledTimes(2);
+    expect(electronMocks.pushToRemote).not.toHaveBeenCalled();
   });
 
   it("does not push when the local commit fails", async () => {

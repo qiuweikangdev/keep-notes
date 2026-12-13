@@ -803,8 +803,8 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
       if (result.code === CodeResult.Success) {
         setRetryBranch("");
         showMessage("success", "推送成功");
-        setOperationPhase("refresh");
-        await refreshGitStatus(dir);
+        // 推送已经结束，状态扫描只锁定依赖旧快照的操作。
+        void refreshGitStatus(dir);
       } else {
         showMessage("error", result.message || "推送失败");
       }
@@ -1107,11 +1107,11 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
             result.message || "提交成功，推送结果尚未确认，请先核对远程分支。",
           );
         }
-        setOperationPhase("refresh");
-        await refreshGitStatus(dir);
+        // 推送已经结束，状态扫描只锁定依赖旧快照的操作。
+        void refreshGitStatus(dir);
       } catch {
         showMessage("error", "提交结果尚未确认，请先核对提交历史再重试。");
-        await refreshGitStatus(dir);
+        void refreshGitStatus(dir);
       } finally {
         setActiveFooterOperation(null);
         setOperationPhase(null);
@@ -2484,6 +2484,9 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
                   role="status"
                   aria-label="正在刷新文件状态"
                 >
+                  <span className="sr-only">
+                    {GIT_OPERATION_LABELS.refresh}
+                  </span>
                   <Loader2
                     className="h-5 w-5 animate-spin"
                     style={{ color: "var(--accent-color)" }}
