@@ -337,6 +337,70 @@ describe("GitPanel", () => {
     );
   });
 
+  it("keeps a pending push locked across reopening and isolates it from the next workspace", async () => {
+    let finish!: (result: unknown) => void;
+    electronMocks.pushToRemote.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { rerender } = render(<GitPanel isOpen onClose={vi.fn()} />);
+    await screen.findByText("changed.md");
+    fireEvent.click(screen.getByRole("button", { name: "推送" }));
+    rerender(<GitPanel isOpen={false} onClose={vi.fn()} />);
+    rerender(<GitPanel isOpen onClose={vi.fn()} />);
+    await screen.findByText("changed.md");
+    expect(screen.getByRole("button", { name: "推送" })).toBeDisabled();
+    expect(
+      screen.getByRole("status", { name: "Git 操作进行中" }),
+    ).toBeInTheDocument();
+    treeStoreMock.treeRoot = { key: "/other", title: "other" };
+    rerender(<GitPanel isOpen onClose={vi.fn()} />);
+    await screen.findByText("changed.md");
+    expect(screen.getByRole("button", { name: "推送" })).toBeEnabled();
+    await act(async () => finish({ code: CodeResult.Success }));
+    expect(screen.queryByText("推送成功")).not.toBeInTheDocument();
+    expect(electronMocks.getGitStatus).toHaveBeenCalledTimes(3);
+  });
+
+  it("ignores delayed repository detection after re-opening the same directory", async () => {
+    let finish!: (result: unknown) => void;
+    electronMocks.detectGitRepo.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { rerender } = render(<GitPanel isOpen onClose={vi.fn()} />);
+    rerender(<GitPanel isOpen={false} onClose={vi.fn()} />);
+    rerender(<GitPanel isOpen onClose={vi.fn()} />);
+    await screen.findByText("changed.md");
+    await act(async () =>
+      finish({ code: CodeResult.Success, data: { isGitRepo: false } }),
+    );
+    expect(screen.getByText("changed.md")).toBeInTheDocument();
+  });
+
+  it("distinguishes detection failure from an uninitialized repository", async () => {
+    electronMocks.detectGitRepo.mockRejectedValueOnce(new Error("unavailable"));
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    await screen.findByText("无法检测 Git 仓库");
+    expect(
+      screen.queryByText("请先初始化 Git 仓库或克隆一个仓库"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("retains changes if branch enumeration fails", async () => {
+    electronMocks.getBranches.mockRejectedValueOnce(new Error("unavailable"));
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    await screen.findByText("changed.md");
+    expect(await screen.findByText(/分支列表加载失败/)).toBeInTheDocument();
+    expect(
+      screen.getByLabelText("管理分支，当前分支 main"),
+    ).toBeInTheDocument();
+  });
+
   it("restores default Git geometry after reopening", async () => {
     const { rerender } = render(<GitPanel isOpen onClose={vi.fn()} />);
     await screen.findByText("changed.md");

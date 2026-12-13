@@ -307,7 +307,19 @@ function containGitDialogFocus(event: KeyboardEvent<HTMLDivElement>) {
   (event.shiftKey ? last : first).focus();
 }
 
-export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
+export function GitPanel(props: GitPanelProps) {
+  const currentDir = useTreeStore((state) => state.treeRoot?.key || "");
+  // 切换仓库时隔离尚未结束的写入及其提示，同一仓库开关面板保留正在进行的操作。
+  return (
+    <GitWorkspacePanel key={currentDir} currentDir={currentDir} {...props} />
+  );
+}
+
+function GitWorkspacePanel({
+  isOpen: requestedOpen,
+  onClose,
+  currentDir,
+}: GitPanelProps & { currentDir: string }) {
   const settingsOpen = useUIStore((state) => state.isSettingsOpen);
   const isOpen = requestedOpen && !settingsOpen;
   const {
@@ -331,7 +343,6 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     getCommitDetail,
     getCommitFileContent,
   } = useElectron();
-  const treeRoot = useTreeStore((state) => state.treeRoot);
   const setSelectedKey = useTreeStore((state) => state.setSelectedKey);
   const expandedKeys = useTreeStore((state) => state.expandedKeys);
   const setExpandedKeys = useTreeStore((state) => state.setExpandedKeys);
@@ -341,12 +352,15 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
   const [branches, setBranches] = useState<GitBranch[]>([]);
   const [commitMessage, setCommitMessage] = useState("");
   const [includeUntracked, setIncludeUntracked] = useState(true);
-  const [loading, setLoading] = useState(false);
+  const [writing, setWriting] = useState(false);
   const [activeFooterOperation, setActiveFooterOperation] =
     useState<GitFooterOperation | null>(null);
   const [operationPhase, setOperationPhase] =
     useState<GitOperationPhase | null>(null);
   const [isGitInfoLoading, setIsGitInfoLoading] = useState(false);
+  const [detectionFailed, setDetectionFailed] = useState(false);
+  const infoRequest = useRef(0);
+  const loading = writing || isGitInfoLoading || isGitRepo === null;
   const [showBranchList, setShowBranchList] = useState(false);
   const [showCreateBranch, setShowCreateBranch] = useState(false);
   const [newBranchName, setNewBranchName] = useState("");
@@ -376,7 +390,6 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
   const isDiffOpen = useDiffStore((state) => state.isOpen);
   const updateContent = useDiffStore((state) => state.updateContent);
 
-  const currentDir = treeRoot?.key || "";
   const { gitStatus, refreshGitStatus, statusRefreshing, statusFailed } =
     useGitStatus(isOpen ? currentDir : "", getGitStatus);
   const {
@@ -423,13 +436,10 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
   const resetPanelState = useCallback(() => {
     setIsGitRepo(null);
     setCurrentBranch("");
-    setRetryBranch("");
     setBranches([]);
     setCommitMessage("");
     setIncludeUntracked(true);
-    setLoading(false);
-    setActiveFooterOperation(null);
-    setOperationPhase(null);
+    setDetectionFailed(false);
     setIsGitInfoLoading(false);
     setShowBranchList(false);
     setShowCreateBranch(false);
@@ -453,34 +463,42 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
       return;
     }
 
+    const id = ++infoRequest.current;
     try {
-      setLoading(true);
       setIsGitInfoLoading(true);
-      const detectResult = await detectGitRepo(dir);
-      if (detectResult?.code === CodeResult.Success && detectResult.data) {
-        setIsGitRepo(detectResult.data.isGitRepo);
-        if (detectResult.data.isGitRepo) {
-          const [branchResult] = await Promise.all([
-            getBranches(dir),
-            refreshGitStatus(dir),
-          ]);
-          if (branchResult?.code === CodeResult.Success && branchResult.data) {
-            setBranches(branchResult.data);
-            const current = branchResult.data.find((b) => b.current);
-            if (current) {
-              setCurrentBranch(current.name);
-            }
-          }
-        }
-      } else {
+      const detection = await detectGitRepo(dir);
+      if (id !== infoRequest.current) return;
+      if (detection.code !== CodeResult.Success || !detection.data) {
+        setDetectionFailed(true);
         setIsGitRepo(false);
+        return;
       }
-    } catch (error) {
-      console.error("加载 Git 信息失败:", error);
+      setDetectionFailed(false);
+      setIsGitRepo(detection.data.isGitRepo);
+      if (!detection.data.isGitRepo) return;
+      // 枚举分支与文件状态相互独立，前者失败时仍可查看文件。
+      const [result] = await Promise.allSettled([
+        getBranches(dir),
+        refreshGitStatus(dir),
+      ]);
+      if (id !== infoRequest.current) return;
+      const branchResult =
+        result.status === "fulfilled" ? result.value : undefined;
+      if (branchResult?.code === CodeResult.Success && branchResult.data) {
+        setBranches(branchResult.data);
+        setCurrentBranch(
+          branchResult.data.find((branch) => branch.current)?.name ?? "",
+        );
+      } else {
+        setBranches([]);
+        showMessage("error", "分支列表加载失败，请重新打开 Git 面板。");
+      }
+    } catch {
+      if (id !== infoRequest.current) return;
+      setDetectionFailed(true);
       setIsGitRepo(false);
     } finally {
-      setLoading(false);
-      setIsGitInfoLoading(false);
+      if (id === infoRequest.current) setIsGitInfoLoading(false);
     }
   }, [getCurrentDir, detectGitRepo, getBranches, refreshGitStatus]);
 
@@ -498,8 +516,10 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
           ? document.activeElement
           : null;
       resetPanelState();
-      loadGitInfo();
-      return;
+      void loadGitInfo();
+      return () => {
+        infoRequest.current++;
+      };
     }
 
     if (!settingsOpen) previousFocusedElementRef.current?.focus();
@@ -650,7 +670,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
       }
 
       try {
-        setLoading(true);
+        setWriting(true);
         if (!(await saveWorkingTree(dir))) return;
         const result = await switchBranch(dir, branchName);
         if (result.code === CodeResult.Success) {
@@ -664,7 +684,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
       } catch (error) {
         showMessage("error", "切换分支失败");
       } finally {
-        setLoading(false);
+        setWriting(false);
       }
     },
     [
@@ -683,7 +703,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     if (!dir) return;
 
     try {
-      setLoading(true);
+      setWriting(true);
       if (!(await saveWorkingTree(dir))) return;
       const result = await createBranch(dir, newBranchName.trim());
       if (result.code === CodeResult.Success) {
@@ -698,7 +718,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     } catch (error) {
       showMessage("error", "创建分支失败");
     } finally {
-      setLoading(false);
+      setWriting(false);
     }
   }, [
     getCurrentDir,
@@ -733,7 +753,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     if (!dir) return;
 
     try {
-      setLoading(true);
+      setWriting(true);
       const result = await renameBranch(
         dir,
         renamingBranchName,
@@ -756,7 +776,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     } catch (error) {
       showMessage("error", "重命名分支失败");
     } finally {
-      setLoading(false);
+      setWriting(false);
     }
   }, [
     branchNameDraft,
@@ -775,7 +795,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     if (!dir) return;
 
     try {
-      setLoading(true);
+      setWriting(true);
       const result = await deleteBranch(dir, branchName);
       if (result.code === CodeResult.Success) {
         setBranchToDelete("");
@@ -787,7 +807,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     } catch (error) {
       showMessage("error", "删除分支失败");
     } finally {
-      setLoading(false);
+      setWriting(false);
     }
   }, [branchToDelete, currentBranch, getCurrentDir, deleteBranch, loadGitInfo]);
 
@@ -796,7 +816,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     if (!dir || !canPush) return;
 
     try {
-      setLoading(true);
+      setWriting(true);
       setActiveFooterOperation("push");
       setOperationPhase("push");
       const result = await pushToRemote(dir);
@@ -813,7 +833,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     } finally {
       setActiveFooterOperation(null);
       setOperationPhase(null);
-      setLoading(false);
+      setWriting(false);
     }
   }, [canPush, getCurrentDir, pushToRemote, refreshGitStatus]);
 
@@ -822,7 +842,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     if (!dir) return;
 
     try {
-      setLoading(true);
+      setWriting(true);
       setActiveFooterOperation("pull");
       setOperationPhase("pull");
       if (!(await saveWorkingTree(dir))) return;
@@ -840,7 +860,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     } finally {
       setActiveFooterOperation(null);
       setOperationPhase(null);
-      setLoading(false);
+      setWriting(false);
     }
   }, [
     getCurrentDir,
@@ -1072,7 +1092,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
         commitMessage.trim() || new Date().toLocaleString("zh-CN");
 
       try {
-        setLoading(true);
+        setWriting(true);
         setActiveFooterOperation(
           pushAfterCommit ? "commit-and-push" : "commit",
         );
@@ -1115,7 +1135,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
       } finally {
         setActiveFooterOperation(null);
         setOperationPhase(null);
-        setLoading(false);
+        setWriting(false);
       }
     },
     [
@@ -1265,7 +1285,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     if (!files.length) return;
 
     try {
-      setLoading(true);
+      setWriting(true);
       setIsGitInfoLoading(true);
       // 同一次确认只扫描一次 Git 状态，批量结果只刷新实际成功的文件。
       const result = await discardWorkingTreeFiles(dir, files);
@@ -1286,7 +1306,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
       showMessage("error", "放弃更改失败");
     } finally {
       setIsGitInfoLoading(false);
-      setLoading(false);
+      setWriting(false);
     }
   }, [
     confirmDialog,
@@ -1948,10 +1968,12 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
               style={{ color: "var(--text-muted)" }}
             />
             <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
-              当前目录不是 Git 仓库
+              {detectionFailed ? "无法检测 Git 仓库" : "当前目录不是 Git 仓库"}
             </p>
             <p className="text-xs mt-2" style={{ color: "var(--text-muted)" }}>
-              请先初始化 Git 仓库或克隆一个仓库
+              {detectionFailed
+                ? "请检查 Git 安装和目录访问权限后重试"
+                : "请先初始化 Git 仓库或克隆一个仓库"}
             </p>
           </div>
         </div>
@@ -2082,14 +2104,14 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
                 style={{ color: "var(--text-primary)" }}
                 disabled={loading}
                 title="管理分支"
-                aria-label={`管理分支，当前分支 ${currentBranch || "未选择"}`}
+                aria-label={`管理分支，当前分支 ${currentBranch || gitStatus?.current || "未选择"}`}
               >
                 <GitBranchIcon
                   className="h-4 w-4 shrink-0"
                   style={{ color: "var(--text-muted)" }}
                 />
                 <span className="min-w-0 truncate text-left">
-                  {currentBranch || "未选择"}
+                  {currentBranch || gitStatus?.current || "未选择"}
                 </span>
                 {showBranchList ? (
                   <ChevronUp
