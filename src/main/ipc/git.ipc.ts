@@ -1,4 +1,5 @@
 import { ipcMain } from "electron";
+import { runGitWrite } from "../git-operation";
 import { IPC_CHANNELS } from "../../shared/constants";
 import {
   download,
@@ -35,11 +36,11 @@ import type {
 export function registerGitIpc(): void {
   // 原有的下载和上传通道
   ipcMain.handle(IPC_CHANNELS.GIT.DOWNLOAD, async (_, gitConfig: GitConfig) => {
-    return download(gitConfig);
+    return runGitWrite(gitConfig.localPath, () => download(gitConfig));
   });
 
   ipcMain.handle(IPC_CHANNELS.GIT.UPLOAD, async (_, gitConfig: GitConfig) => {
-    return upload(gitConfig);
+    return runGitWrite(gitConfig.localPath, () => upload(gitConfig));
   });
 
   // 新增的 Git 操作通道
@@ -66,7 +67,7 @@ export function registerGitIpc(): void {
   ipcMain.handle(
     IPC_CHANNELS.GIT.SWITCH_BRANCH,
     async (_, dirPath: string, branchName: string) => {
-      return switchBranch(dirPath, branchName);
+      return runGitWrite(dirPath, () => switchBranch(dirPath, branchName));
     },
   );
 
@@ -74,7 +75,7 @@ export function registerGitIpc(): void {
   ipcMain.handle(
     IPC_CHANNELS.GIT.CREATE_BRANCH,
     async (_, dirPath: string, branchName: string) => {
-      return createBranch(dirPath, branchName);
+      return runGitWrite(dirPath, () => createBranch(dirPath, branchName));
     },
   );
 
@@ -82,7 +83,9 @@ export function registerGitIpc(): void {
   ipcMain.handle(
     IPC_CHANNELS.GIT.RENAME_BRANCH,
     async (_, dirPath: string, branchName: string, nextBranchName: string) => {
-      return renameBranch(dirPath, branchName, nextBranchName);
+      return runGitWrite(dirPath, () =>
+        renameBranch(dirPath, branchName, nextBranchName),
+      );
     },
   );
 
@@ -90,7 +93,7 @@ export function registerGitIpc(): void {
   ipcMain.handle(
     IPC_CHANNELS.GIT.DELETE_BRANCH,
     async (_, dirPath: string, branchName: string) => {
-      return deleteBranch(dirPath, branchName);
+      return runGitWrite(dirPath, () => deleteBranch(dirPath, branchName));
     },
   );
 
@@ -103,7 +106,7 @@ export function registerGitIpc(): void {
   ipcMain.handle(
     IPC_CHANNELS.GIT.ADD_FILES,
     async (_, dirPath: string, files: string[]) => {
-      return addFiles(dirPath, files);
+      return runGitWrite(dirPath, () => addFiles(dirPath, files));
     },
   );
 
@@ -111,7 +114,7 @@ export function registerGitIpc(): void {
   ipcMain.handle(
     IPC_CHANNELS.GIT.UNSTAGE_FILES,
     async (_, dirPath: string, files: string[]) => {
-      return unstageFiles(dirPath, files);
+      return runGitWrite(dirPath, () => unstageFiles(dirPath, files));
     },
   );
 
@@ -119,18 +122,18 @@ export function registerGitIpc(): void {
   ipcMain.handle(
     IPC_CHANNELS.GIT.COMMIT,
     async (_, dirPath: string, options: GitCommitOptions) => {
-      return commit(dirPath, options);
+      return runGitWrite(dirPath, () => commit(dirPath, options));
     },
   );
 
   // 推送到远程
   ipcMain.handle(IPC_CHANNELS.GIT.PUSH, async (_, dirPath: string) => {
-    return push(dirPath);
+    return runGitWrite(dirPath, () => push(dirPath));
   });
 
   // 从远程拉取
   ipcMain.handle(IPC_CHANNELS.GIT.PULL, async (_, dirPath: string) => {
-    return pull(dirPath);
+    return runGitWrite(dirPath, () => pull(dirPath));
   });
 
   // 获取文件差异
@@ -157,14 +160,14 @@ export function registerGitIpc(): void {
   ipcMain.handle(
     IPC_CHANNELS.GIT.DISCARD_WORKING_TREE_FILES,
     async (_, dirPath: string, files: string[]) =>
-      discardWorkingTreeFiles(dirPath, files),
+      runGitWrite(dirPath, () => discardWorkingTreeFiles(dirPath, files)),
   );
 
   // 放弃更改
   ipcMain.handle(
     IPC_CHANNELS.GIT.DISCARD_CHANGES,
     async (_, dirPath: string, filePath: string) => {
-      return discardChanges(dirPath, filePath);
+      return runGitWrite(dirPath, () => discardChanges(dirPath, filePath));
     },
   );
 
