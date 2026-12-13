@@ -50,6 +50,31 @@ describe("useElectron workspace tree loading", () => {
     vi.useRealTimers();
   });
 
+  it("never switches workspaces when a Git refresh resolves late", async () => {
+    const pending = createDeferred<unknown>();
+    const root = { title: "notes", key: "/notes" };
+    const other = { title: "other", key: "/other" };
+    useTreeStore.getState().setWorkspaceTree([], root);
+    readDirectory.mockReturnValueOnce(pending.promise);
+    const { result } = renderHook(() => useElectron());
+    const refresh = result.current.refreshCurrentWorkspace(root.key);
+    expect(readDirectory).toHaveBeenCalledWith(root.key);
+    useTreeStore.getState().setWorkspaceTree([], other);
+    pending.resolve({
+      code: CodeResult.Success,
+      data: { children: [{ title: "a.md", key: "/notes/a.md" }] },
+    });
+    await refresh;
+    await result.current.refreshCurrentWorkspace(root.key);
+    expect(readDirectory).toHaveBeenCalledOnce();
+    expect(generateTree).not.toHaveBeenCalled();
+    expect(watchWorkspace).not.toHaveBeenCalled();
+    expect(useTreeStore.getState()).toMatchObject({
+      treeRoot: other,
+      treeData: [],
+    });
+  });
+
   it("deduplicates concurrent reads and caches loaded directory children", async () => {
     useTreeStore.setState({
       treeRoot: { title: "notes", key: "/notes" },

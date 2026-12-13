@@ -211,12 +211,13 @@ async function ensureFullWorkspaceTree(): Promise<boolean> {
   }
 }
 
-async function refreshDirectories(directoryPaths: string[]) {
+async function refreshDirectories(rootPath: string, directoryPaths: string[]) {
   let nextIndex = 0;
   const workerCount = Math.min(8, directoryPaths.length);
   await Promise.all(
     Array.from({ length: workerCount }, async () => {
       while (nextIndex < directoryPaths.length) {
+        if (useTreeStore.getState().treeRoot?.key !== rootPath) return;
         const directoryPath = directoryPaths[nextIndex++];
         await loadDirectoryChildren(directoryPath, true);
       }
@@ -247,7 +248,7 @@ async function refreshWorkspaceTree(
     if (hasStructuralChange) state.setTreeFullyLoaded(false);
 
     const directoryPaths = getDirectoriesToRefresh(changeBatch, state.treeData);
-    await refreshDirectories(directoryPaths);
+    await refreshDirectories(changeBatch.rootPath, directoryPaths);
   } finally {
     workspaceRefreshInFlight = false;
     const pendingBatch = pendingWorkspaceChangeBatch;
@@ -259,6 +260,16 @@ async function refreshWorkspaceTree(
       void refreshWorkspaceTree(pendingBatch);
     }
   }
+}
+
+// Git 刷新只作用于当前工作区，旧请求不得通过 loadTree 重新打开已经离开的仓库。
+async function refreshCurrentWorkspace(rootPath: string, files?: string[]) {
+  if (useTreeStore.getState().treeRoot?.key !== rootPath) return;
+  await refreshWorkspaceTree({
+    rootPath,
+    hasUnknownPath: files === undefined,
+    events: files?.map((path) => ({ path, eventType: "rename" })) ?? [],
+  });
 }
 
 function ensureWorkspaceChangeSubscription(): void {
@@ -817,6 +828,7 @@ export function useElectron() {
   return {
     openFolder,
     loadTree,
+    refreshCurrentWorkspace,
     loadDirectory,
     ensureFullTreeLoaded,
     openFile,

@@ -315,7 +315,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
     pullFromRemote,
     discardChanges,
     openFile: openFileInEditor,
-    loadTree,
+    refreshCurrentWorkspace,
     getFileHeadContent,
     getCommitHistory,
     getCommitDetail,
@@ -729,7 +729,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
         if (result.code === CodeResult.Success) {
           setCurrentBranch(branchName);
           setShowBranchList(false);
-          await loadGitInfo();
+          await Promise.all([loadGitInfo(), refreshCurrentWorkspace(dir)]);
           showMessage("success", `已切换到分支: ${branchName}`);
         } else {
           showMessage("error", result.message || "切换分支失败");
@@ -740,7 +740,14 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
         setLoading(false);
       }
     },
-    [getCurrentDir, currentBranch, switchBranch, loadGitInfo, saveWorkingTree],
+    [
+      getCurrentDir,
+      currentBranch,
+      switchBranch,
+      loadGitInfo,
+      refreshCurrentWorkspace,
+      saveWorkingTree,
+    ],
   );
 
   const handleCreateBranch = useCallback(async () => {
@@ -756,7 +763,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
         setCurrentBranch(newBranchName.trim());
         setNewBranchName("");
         setShowCreateBranch(false);
-        await loadGitInfo();
+        await Promise.all([loadGitInfo(), refreshCurrentWorkspace(dir)]);
         showMessage("success", `已创建并切换到分支: ${newBranchName.trim()}`);
       } else {
         showMessage("error", result.message || "创建分支失败");
@@ -771,6 +778,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
     createBranch,
     loadGitInfo,
     newBranchName,
+    refreshCurrentWorkspace,
     saveWorkingTree,
   ]);
 
@@ -891,8 +899,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
       if (result.code === CodeResult.Success) {
         showMessage("success", "拉取成功");
         setOperationPhase("refresh");
-        await loadGitInfo();
-        await loadTree(dir);
+        await Promise.all([loadGitInfo(), refreshCurrentWorkspace(dir)]);
       } else {
         showMessage("error", result.message || "拉取失败");
       }
@@ -903,7 +910,13 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
       setOperationPhase(null);
       setLoading(false);
     }
-  }, [getCurrentDir, pullFromRemote, loadGitInfo, loadTree, saveWorkingTree]);
+  }, [
+    getCurrentDir,
+    pullFromRemote,
+    loadGitInfo,
+    refreshCurrentWorkspace,
+    saveWorkingTree,
+  ]);
 
   const showMessage = (type: "success" | "error", text: string) => {
     setMessage({ type, text });
@@ -1414,7 +1427,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
       }
 
       await loadGitInfo();
-      await loadTree(dir);
+      await refreshCurrentWorkspace(dir);
     } catch (error) {
       showMessage("error", "放弃更改失败");
     }
@@ -1423,7 +1436,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
     getCurrentDir,
     discardChanges,
     loadGitInfo,
-    loadTree,
+    refreshCurrentWorkspace,
     getFilesInDir,
     unstagedFilePaths,
     openFileInEditor,

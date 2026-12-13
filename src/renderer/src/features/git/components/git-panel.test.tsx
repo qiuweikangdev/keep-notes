@@ -40,7 +40,7 @@ const electronMocks = vi.hoisted(() => ({
   pullFromRemote: vi.fn(),
   discardChanges: vi.fn(),
   openFile: vi.fn(),
-  loadTree: vi.fn(),
+  refreshCurrentWorkspace: vi.fn(),
   getFileHeadContent: vi.fn(),
   getCommitHistory: vi.fn(),
   getCommitDetail: vi.fn(),
@@ -145,7 +145,7 @@ describe("GitPanel", () => {
       code: CodeResult.Success,
     });
     electronMocks.pushToRemote.mockResolvedValue({ code: CodeResult.Success });
-    electronMocks.loadTree.mockResolvedValue(undefined);
+    electronMocks.refreshCurrentWorkspace.mockResolvedValue(undefined);
     electronMocks.openFile.mockResolvedValue(undefined);
     electronMocks.getCommitHistory.mockResolvedValue({
       code: CodeResult.Success,
@@ -683,6 +683,32 @@ describe("GitPanel", () => {
     cleanup();
   });
 
+  it("refreshes the active workspace only after saving and switching branches", async () => {
+    electronMocks.getBranches.mockResolvedValue({
+      code: CodeResult.Success,
+      data: [
+        { name: "main", current: true },
+        { name: "next", current: false },
+      ],
+    });
+    electronMocks.switchBranch.mockResolvedValue({ code: CodeResult.Success });
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    await screen.findByText("changed.md");
+    fireEvent.click(screen.getByTitle("管理分支"));
+    fireEvent.click(screen.getByRole("button", { name: "next" }));
+    await waitFor(() =>
+      expect(electronMocks.refreshCurrentWorkspace).toHaveBeenCalledWith(
+        "/notes",
+      ),
+    );
+    expect(electronMocks.flushGitWorkingTree).toHaveBeenCalledBefore(
+      electronMocks.switchBranch,
+    );
+    expect(electronMocks.switchBranch).toHaveBeenCalledBefore(
+      electronMocks.refreshCurrentWorkspace,
+    );
+  });
+
   it("does not switch or show a toast when selecting the current branch", async () => {
     electronMocks.getBranches.mockResolvedValue({
       code: CodeResult.Success,
@@ -747,6 +773,9 @@ describe("GitPanel", () => {
 
     await waitFor(() => {
       expect(electronMocks.createBranch).toHaveBeenCalledWith("/notes", "功能");
+      expect(electronMocks.refreshCurrentWorkspace).toHaveBeenCalledWith(
+        "/notes",
+      );
     });
     expect(
       screen.queryByRole("heading", { name: "创建并检出分支" }),
