@@ -845,10 +845,17 @@ describe("GitPanel", () => {
     render(<GitPanel isOpen onClose={vi.fn()} />);
     await screen.findByText("changed.md");
     const input = screen.getByLabelText("提交信息");
+    const initial = await electronMocks.getGitStatus.mock.results[0].value;
+    electronMocks.getGitStatus.mockResolvedValueOnce({
+      ...initial,
+      data: { ...initial.data, staged: ["changed.md"] },
+    });
     fireEvent.change(input, { target: { value: "keep draft" } });
     fireEvent.click(screen.getByRole("button", { name: "提交并推送" }));
     expect(await screen.findByText("commit hook failed")).toBeInTheDocument();
     expect(input).toHaveValue("keep draft");
+    expect(await screen.findByTitle("取消暂存")).toBeChecked();
+    expect(electronMocks.getGitStatus).toHaveBeenCalledTimes(2);
     expect(electronMocks.pushToRemote).not.toHaveBeenCalled();
   });
 

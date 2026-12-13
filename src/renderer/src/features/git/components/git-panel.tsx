@@ -1134,6 +1134,8 @@ function GitWorkspacePanel({
         const result = await commitChanges(dir, options);
         if (result.code !== CodeResult.Success && !result.committed) {
           showMessage("error", result.message || "提交失败");
+          // pre-commit 拒绝时，前一步暂存可能已经生效。保留草稿并重新核对分组。
+          void refreshGitStatus(dir);
           return;
         }
         clearCommitDraft();
