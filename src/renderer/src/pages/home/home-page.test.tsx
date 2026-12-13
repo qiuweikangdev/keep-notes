@@ -17,6 +17,7 @@ import { DIFF_TOAST_EVENT } from "@/features/diff/lib/diff-toast";
 import { APP_TOAST_EVENT } from "@/lib/app-toast";
 
 const closeDiff = vi.fn();
+const checkFileDiscardMock = vi.hoisted(() => vi.fn());
 const discardFileChangesMock = vi.hoisted(() => vi.fn());
 const dialogRootStateMock = vi.hoisted(() => ({
   onOpenChange: null as ((open: boolean) => void) | null,
@@ -103,6 +104,7 @@ vi.mock("@/features/editor/components/editor-bridge", () => ({
 
 vi.mock("@/features/editor/lib/discard-file-changes", () => ({
   discardFileChanges: discardFileChangesMock,
+  checkFileDiscard: checkFileDiscardMock,
 }));
 
 vi.mock("@/features/editor/lib/use-editor-tab-actions", () => ({
@@ -227,6 +229,7 @@ describe("HomePage", () => {
     diffStateMock.source = "worktree";
     diffStateMock.oldContent = "# old";
     diffStateMock.newContent = "# new";
+    checkFileDiscardMock.mockResolvedValue("untracked");
     discardFileChangesMock.mockResolvedValue({ success: false });
     Object.defineProperty(window, "electronAPI", {
       configurable: true,
@@ -313,6 +316,47 @@ describe("HomePage", () => {
     expect(screen.queryByText("放弃更改")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["unchanged", "暂无更改内容"],
+    ["error", "无法检查文件更改，请稍后重试"],
+  ])("标题栏放弃更改预检为 %s 时直接提示", async (state, message) => {
+    diffStateMock.isOpen = false;
+    editorTabActionsMock.showGitActions = true;
+    editorTabActionsMock.tab = { filePath: "D:\\notes\\draft.md" };
+    checkFileDiscardMock.mockResolvedValueOnce(state);
+    render(<HomePage />);
+    fireEvent.click(screen.getByText("放弃更改"));
+    expect(screen.queryByText("确认放弃更改")).not.toBeInTheDocument();
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(checkFileDiscardMock).toHaveBeenCalledWith(
+      "D:\\notes",
+      "D:\\notes\\draft.md",
+      expect.anything(),
+    );
+    expect(screen.queryByText("确认放弃更改")).not.toBeInTheDocument();
+    expect(discardFileChangesMock).not.toHaveBeenCalled();
+  });
+
+  it("切换文件后忽略旧的放弃检查结果", async () => {
+    diffStateMock.isOpen = false;
+    editorTabActionsMock.showGitActions = true;
+    editorTabActionsMock.tab = { filePath: "D:\\notes\\draft.md" };
+    let finish!: (value: string) => void;
+    checkFileDiscardMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { rerender } = render(<HomePage />);
+    fireEvent.click(screen.getByText("放弃更改"));
+    editorTabActionsMock.tab = { filePath: "D:\\notes\\other.md" };
+    rerender(<HomePage />);
+    await act(async () => finish("changed"));
+    expect(screen.queryByText("确认放弃更改")).not.toBeInTheDocument();
+    expect(discardFileChangesMock).not.toHaveBeenCalled();
+  });
+
   it("通过标签页比较差异，确认放弃时仍只处理点击时的文件", async () => {
     diffStateMock.isOpen = false;
     diffStateMock.newContent = diffStateMock.oldContent;
@@ -324,7 +368,9 @@ describe("HomePage", () => {
     fireEvent.click(screen.getByText("比较差异"));
     expect(editorTabActionsMock.handleDiff).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByText("放弃更改"));
-    expect(screen.getByText(/draft\.md.*文件将被删除/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/draft\.md.*文件将被删除/),
+    ).toBeInTheDocument();
     expect(discardFileChangesMock).not.toHaveBeenCalled();
 
     editorTabActionsMock.tab = { filePath: "D:\\notes\\another.md" };
@@ -335,7 +381,7 @@ describe("HomePage", () => {
       "D:\\notes",
       "D:\\notes\\draft.md",
       expect.anything(),
-      { skipChangeCheck: false },
+      { confirmedUntracked: true },
     );
     expect(closeDiff).not.toHaveBeenCalled();
   });
@@ -421,7 +467,7 @@ describe("HomePage", () => {
     expect(screen.getByRole("button", { name: "关闭" })).toBeInTheDocument();
   });
 
-  it("shows a no-change toast after confirming discard when diff contents are equal", async () => {
+  it("shows a no-change toast without confirming when diff contents are equal", async () => {
     diffStateMock.oldContent = "# same";
     diffStateMock.newContent = "# same";
 
@@ -429,9 +475,8 @@ describe("HomePage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "放弃当前文件更改" }));
 
-    expect(screen.getByText("确认放弃更改")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    expect(screen.queryByText("确认放弃更改")).not.toBeInTheDocument();
+    expect(discardFileChangesMock).not.toHaveBeenCalled();
 
     await waitFor(() => {
       expect(screen.getByText("暂无更改内容")).toBeInTheDocument();

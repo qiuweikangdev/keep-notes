@@ -23,7 +23,7 @@ import type { RichDocumentRuntime } from "../lib/rich-document-session-manager";
 
 const electronMocks = vi.hoisted(() => ({
   detectGitRepo: vi.fn(),
-  discardChanges: vi.fn(),
+  discardWorkingTreeFiles: vi.fn(),
   getFileHeadContent: vi.fn(),
   getGitStatus: vi.fn(),
   loadTree: vi.fn(),
@@ -45,31 +45,6 @@ vi.mock("@/hooks/use-electron", () => ({
 vi.mock("@/store/diff.store", () => ({
   useDiffStore: (selector: (state: typeof diffStoreMock) => unknown) =>
     selector(diffStoreMock),
-}));
-
-vi.mock("@/components/ui/confirm-dialog", () => ({
-  ConfirmDialog: ({
-    open,
-    onOpenChange,
-    confirmText = "确认",
-    onConfirm,
-  }: {
-    open: boolean;
-    onOpenChange: (open: boolean) => void;
-    confirmText?: string;
-    onConfirm: () => void | Promise<void>;
-  }) =>
-    open ? (
-      <button
-        type="button"
-        onClick={async () => {
-          await onConfirm();
-          onOpenChange(false);
-        }}
-      >
-        {confirmText}
-      </button>
-    ) : null,
 }));
 
 function openActionMenu() {
@@ -236,7 +211,7 @@ describe("EditorToolbar diff action", () => {
     window.removeEventListener(DIFF_TOAST_EVENT, toastSpy);
   });
 
-  it("shows a no-change toast after confirming discard when current file has no changes", async () => {
+  it("shows a no-change toast without confirming discard for an unchanged file", async () => {
     const toastSpy = vi.fn();
     window.addEventListener(DIFF_TOAST_EVENT, toastSpy);
 
@@ -246,7 +221,9 @@ describe("EditorToolbar diff action", () => {
     openActionMenu();
 
     fireEvent.click(await screen.findByRole("menuitem", { name: "放弃更改" }));
-    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    expect(
+      screen.queryByRole("button", { name: "确定" }),
+    ).not.toBeInTheDocument();
 
     await waitFor(() => {
       expect(toastSpy).toHaveBeenCalled();
@@ -255,9 +232,33 @@ describe("EditorToolbar diff action", () => {
       message: string;
     }>;
     expect(toastEvent.detail.message).toBe("暂无更改内容");
-    expect(electronMocks.discardChanges).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "确定" }),
+    ).not.toBeInTheDocument();
+    expect(electronMocks.discardWorkingTreeFiles).not.toHaveBeenCalled();
 
     window.removeEventListener(DIFF_TOAST_EVENT, toastSpy);
+  });
+
+  it("confirms a draft and checks again if the file was restored while the dialog was open", async () => {
+    electronMocks.getFileHeadContent.mockResolvedValueOnce({
+      code: CodeResult.Success,
+      data: "different",
+    });
+    renderToolbar();
+    openActionMenu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "放弃更改" }));
+    expect(await screen.findByText("确认放弃更改")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "取消" })).toHaveFocus();
+    expect(electronMocks.discardWorkingTreeFiles).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "确定" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(electronMocks.getFileHeadContent).toHaveBeenCalledTimes(2);
+    expect(electronMocks.discardWorkingTreeFiles).not.toHaveBeenCalled();
   });
 
   it("disables actions on stale document content until the active tab finishes loading", async () => {

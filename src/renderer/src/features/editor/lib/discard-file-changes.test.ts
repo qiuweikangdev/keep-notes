@@ -12,7 +12,11 @@ import {
   editorSaveCoordinator,
   registerEditorChangeFlusher,
 } from "./editor-runtime";
-import { discardEditorFiles, discardFileChanges } from "./discard-file-changes";
+import {
+  checkFileDiscard,
+  discardEditorFiles,
+  discardFileChanges,
+} from "./discard-file-changes";
 
 function createEditorTab(
   id: string,
@@ -52,6 +56,126 @@ describe("discardFileChanges", () => {
   afterEach(() => {
     for (const path of editorSaveCoordinator.getPendingPaths())
       editorSaveCoordinator.cancel(path);
+  });
+
+  it.each([
+    ["M", " ", "unchanged"],
+    ["A", " ", "unchanged"],
+    ["M", "M", "changed"],
+    [" ", "D", "changed"],
+    ["?", "?", "untracked"],
+  ])(
+    "checks worktree status %s%s against the index without discarding",
+    async (index, working_dir, expected) => {
+      const tab = createEditorTab("tab", "/notes/file.md", "saved\r\n");
+      useEditorStore.setState({
+        panelGroups: [
+          {
+            id: "group",
+            activeTabId: "tab",
+            direction: "horizontal",
+            tabs: [tab],
+          },
+        ],
+      });
+      const reader = {
+        getGitStatus: vi.fn().mockResolvedValue({
+          code: CodeResult.Success,
+          data: {
+            files: [{ path: "file.md", index, working_dir }],
+            modified: ["file.md"],
+            staged: ["file.md"],
+            not_added: [],
+            deleted: [],
+          },
+        }),
+        getFileHeadContent: vi
+          .fn()
+          .mockResolvedValue({ code: CodeResult.Success, data: "saved\n" }),
+      };
+      expect(await checkFileDiscard("/notes", tab.filePath!, reader)).toBe(
+        expected,
+      );
+      if (expected === "unchanged")
+        expect(reader.getFileHeadContent).toHaveBeenCalledWith(
+          "/notes",
+          "file.md",
+          "INDEX",
+        );
+      else expect(reader.getFileHeadContent).not.toHaveBeenCalled();
+      expect(discard).not.toHaveBeenCalled();
+    },
+  );
+
+  it("checks pending content including an empty draft without canceling or saving it", async () => {
+    const path = "/notes/file.md";
+    const tab = createEditorTab("tab", path, "saved");
+    useEditorStore.setState({
+      panelGroups: [
+        {
+          id: "group",
+          activeTabId: "tab",
+          direction: "horizontal",
+          tabs: [tab],
+        },
+      ],
+    });
+    const reader = {
+      getGitStatus: vi.fn().mockResolvedValue({
+        code: CodeResult.Success,
+        data: {
+          files: [],
+          staged: [],
+          not_added: ["File.md"],
+          modified: [],
+          deleted: [],
+        },
+      }),
+      getFileHeadContent: vi
+        .fn()
+        .mockResolvedValue({ code: CodeResult.Success, data: "saved" }),
+    };
+    expect(await checkFileDiscard("/notes", path, reader)).toBe("unchanged");
+    editorSaveCoordinator.schedule(path, "");
+    expect(await checkFileDiscard("/notes", path, reader)).toBe("changed");
+    expect(editorSaveCoordinator.getPendingContent(path)).toBe("");
+    expect(discard).not.toHaveBeenCalled();
+  });
+
+  it("does not discard or report a clean file when Git cannot read the status or index", async () => {
+    const tab = createEditorTab("tab", "/notes/file.md", "");
+    useEditorStore.setState({
+      panelGroups: [
+        {
+          id: "group",
+          activeTabId: "tab",
+          direction: "horizontal",
+          tabs: [tab],
+        },
+      ],
+    });
+    const electron = {
+      getGitStatus: vi
+        .fn()
+        .mockRejectedValueOnce(new Error("unavailable"))
+        .mockResolvedValue({
+          code: CodeResult.Success,
+          data: {
+            files: [],
+            staged: [],
+            not_added: [],
+            modified: [],
+            deleted: [],
+          },
+        }),
+      getFileHeadContent: vi.fn().mockResolvedValue({ code: CodeResult.Fail }),
+      discardWorkingTreeFiles: discard,
+    };
+    expect(await checkFileDiscard("/notes", "file.md", electron)).toBe("error");
+    expect(await discardFileChanges("/notes", "file.md", electron)).toEqual({
+      success: false,
+    });
+    expect(discard).not.toHaveBeenCalled();
   });
 
   it("restores an image without decoding it into the Markdown cache", async () => {
@@ -196,6 +320,9 @@ describe("discardFileChanges", () => {
       },
     });
     const electron = {
+      getFileHeadContent: vi
+        .fn()
+        .mockResolvedValue({ code: CodeResult.Success, data: "# restored" }),
       getGitStatus: vi.fn().mockResolvedValue({
         code: CodeResult.Success,
         data: {
@@ -242,7 +369,7 @@ describe("discardFileChanges", () => {
     });
   });
 
-  it("discards editor content that differs from HEAD when dirty state and Git status are clean", async () => {
+  it("discards editor content that differs from the index when dirty state and Git status are clean", async () => {
     const tab = createEditorTab(
       "tab-1",
       "/notes/aaa.md",
@@ -348,6 +475,9 @@ describe("discardFileChanges", () => {
       },
     });
     const electron = {
+      getFileHeadContent: vi
+        .fn()
+        .mockResolvedValue({ code: CodeResult.Success, data: "# restored" }),
       getGitStatus: vi.fn().mockResolvedValue({
         code: CodeResult.Success,
         data: {
@@ -382,6 +512,27 @@ describe("discardFileChanges", () => {
       isDirty: false,
       saveStatus: "clean",
     });
+  });
+
+  it("does not delete a file that became untracked while confirming a restore", async () => {
+    useEditorStore.setState({ panelGroups: [] });
+    const electron = {
+      getGitStatus: vi.fn().mockResolvedValue({
+        code: CodeResult.Success,
+        data: {
+          files: [],
+          not_added: ["file.md"],
+        },
+      }),
+      getFileHeadContent: vi.fn(),
+      discardWorkingTreeFiles: discard,
+    };
+    expect(
+      await discardFileChanges("/notes", "file.md", electron, {
+        confirmedUntracked: false,
+      }),
+    ).toEqual({ success: false });
+    expect(discard).not.toHaveBeenCalled();
   });
 
   it("keeps a differently-cased POSIX file untouched when an untracked file is discarded", async () => {
@@ -429,7 +580,9 @@ describe("discardFileChanges", () => {
       code: CodeResult.Success,
       data: { restored: [], deleted: ["auth.md"], failed: [] },
     });
-    await discardFileChanges("/notes", "auth.md", electron);
+    await discardFileChanges("/notes", "auth.md", electron, {
+      confirmedUntracked: true,
+    });
 
     const [uppercaseTab, lowercaseTab] =
       useEditorStore.getState().panelGroups[0].tabs;

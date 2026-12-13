@@ -11,6 +11,7 @@ import { createElement } from "react";
 import { closeHistory, undo, undoDepth } from "@tiptap/pm/history";
 import type { EditorView } from "@tiptap/pm/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CodeResult, type GitFileContentResponse } from "@shared/types";
 import {
   createQuickEditorImageUploader,
   hasMeaningfulQuickEditorContent,
@@ -1146,6 +1147,219 @@ describe("quick editor content detection", () => {
       await screen.findByRole("button", { name: "展开编辑器" }),
     ).toBeEnabled();
     expect(getQuickEditorCollapsed).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("quick editor discard confirmation", () => {
+  const source = {
+    groupId: "group-1",
+    tabId: "tab-1",
+    filePath: "/notes/note.md",
+    repositoryRoot: "/notes",
+  };
+  const current = "Current note\n";
+  const changed = { code: CodeResult.Success, data: "Staged note\n" };
+  const unchanged = { code: CodeResult.Success, data: "Current note\r\n" };
+
+  async function openActions(content = current) {
+    vi.stubGlobal("matchMedia", (media: string) => ({
+      media,
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    let updateSource!: (value: typeof source) => void;
+    const flush = vi.fn();
+    const sync = vi.fn();
+    const readFile = vi.fn().mockResolvedValue(changed.data);
+    vi.stubGlobal("electronAPI", {
+      getQuickEditorCollapsed: async () => false,
+      onQuickEditorInitialContent: (
+        callback: (value: { content: string; source: typeof source }) => void,
+      ) => {
+        callback({ content, source });
+        return () => {};
+      },
+      onQuickEditorSourceUpdated: (callback: typeof updateSource) => {
+        updateSource = callback;
+        return () => {};
+      },
+      onQuickEditorContentUpdated: () => () => {},
+      updateDirtyState: vi.fn(),
+      flushQuickEditorContent: flush,
+      syncQuickEditorContent: sync,
+      readFile,
+    });
+    const getFileHeadContent = vi
+      .fn<() => Promise<GitFileContentResponse>>()
+      .mockResolvedValue(changed);
+    const getStatus = vi.fn();
+    const discardChanges = vi
+      .fn()
+      .mockResolvedValue({ code: CodeResult.Success });
+    vi.stubGlobal("gitAPI", {
+      detect: async () => ({
+        code: CodeResult.Success,
+        data: { isGitRepo: true },
+      }),
+      getFileHeadContent,
+      getStatus,
+      discardChanges,
+    });
+    render(createElement(QuickEditorWindow));
+    if (content) await screen.findByText("Current note");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "更多操作" }));
+    const action = await screen.findByRole("menuitem", { name: "放弃更改" });
+    return {
+      user,
+      action,
+      getFileHeadContent,
+      getStatus,
+      discardChanges,
+      updateSource,
+      flush,
+      sync,
+      readFile,
+    };
+  }
+
+  it("shows a toast without confirmation for content matching the index", async () => {
+    const { user, action, getFileHeadContent, flush } = await openActions();
+    getFileHeadContent.mockResolvedValue(unchanged);
+    await user.click(action);
+    expect(await screen.findByText("暂无更改内容")).toBeVisible();
+    expect(screen.queryByText("确认放弃更改")).not.toBeInTheDocument();
+    expect(getFileHeadContent).toHaveBeenCalledWith(
+      "/notes",
+      "note.md",
+      "INDEX",
+    );
+    expect(flush).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the index on confirmation before flushing or discarding", async () => {
+    const { user, action, getFileHeadContent, flush, discardChanges } =
+      await openActions();
+    await user.click(action);
+    expect(await screen.findByText("确认放弃更改")).toBeVisible();
+    expect(flush).not.toHaveBeenCalled();
+    getFileHeadContent.mockResolvedValue(unchanged);
+    await user.click(screen.getByRole("button", { name: "确定" }));
+    expect(await screen.findByText("暂无更改内容")).toBeVisible();
+    expect(getFileHeadContent).toHaveBeenCalledTimes(2);
+    expect(flush).not.toHaveBeenCalled();
+    expect(discardChanges).not.toHaveBeenCalled();
+  });
+
+  it("restores and syncs a changed note only after confirmation", async () => {
+    const { user, action, discardChanges, flush, sync } = await openActions();
+    await user.click(action);
+    expect(await screen.findByText("确认放弃更改")).toBeVisible();
+    expect(discardChanges).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "确定" }));
+    expect(await screen.findByText("Staged note")).toBeVisible();
+    expect(flush).toHaveBeenCalledWith(source);
+    expect(discardChanges).toHaveBeenCalledWith("/notes", "note.md");
+    expect(sync).toHaveBeenCalledWith({ source, content: changed.data });
+  });
+
+  it("allows a confirmed untracked deletion without writing the note back", async () => {
+    const {
+      user,
+      action,
+      getFileHeadContent,
+      getStatus,
+      discardChanges,
+      sync,
+      readFile,
+    } = await openActions();
+    getFileHeadContent.mockResolvedValue({ code: CodeResult.Fail });
+    getStatus.mockResolvedValue({
+      code: CodeResult.Success,
+      data: { created: [], not_added: ["note.md"] },
+    });
+    readFile.mockRejectedValue(new Error("File removed"));
+    await user.click(action);
+    expect(await screen.findByText("确认放弃更改")).toBeVisible();
+    expect(discardChanges).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "确定" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Current note")).not.toBeInTheDocument(),
+    );
+    expect(discardChanges).toHaveBeenCalledWith("/notes", "note.md");
+    expect(sync).not.toHaveBeenCalled();
+  });
+
+  it("does not treat an unreadable staged addition as untracked", async () => {
+    const { user, action, getFileHeadContent, getStatus } = await openActions();
+    getFileHeadContent.mockResolvedValue({ code: CodeResult.Fail });
+    getStatus.mockResolvedValue({
+      code: CodeResult.Success,
+      data: { created: ["note.md"], not_added: [] },
+    });
+    await user.click(action);
+    expect(await screen.findByText("无法读取 Git 更改")).toBeVisible();
+    expect(screen.queryByText("确认放弃更改")).not.toBeInTheDocument();
+  });
+
+  it("warns that discarding an empty untracked file will delete it", async () => {
+    const { user, action, getFileHeadContent, getStatus, discardChanges } =
+      await openActions("");
+    getFileHeadContent.mockResolvedValue({ code: CodeResult.Fail });
+    getStatus.mockResolvedValue({
+      code: CodeResult.Success,
+      data: { not_added: ["note.md"] },
+    });
+    await user.click(action);
+    expect(await screen.findByText(/note\.md.*未跟踪.*删除/)).toBeVisible();
+    expect(discardChanges).not.toHaveBeenCalled();
+  });
+
+  it("requires a deletion warning if a tracked file becomes untracked before confirmation", async () => {
+    const { user, action, getFileHeadContent, getStatus, discardChanges } =
+      await openActions();
+    await user.click(action);
+    await screen.findByText("确认放弃更改");
+    getFileHeadContent.mockResolvedValue({ code: CodeResult.Fail });
+    getStatus.mockResolvedValue({
+      code: CodeResult.Success,
+      data: { not_added: ["note.md"] },
+    });
+    await user.click(screen.getByRole("button", { name: "确定" }));
+    expect(await screen.findByText(/note\.md.*未跟踪.*删除/)).toBeVisible();
+    expect(discardChanges).not.toHaveBeenCalled();
+  });
+
+  it.each(["rejected", "missing data"])(
+    "stops on an invalid index response (%s)",
+    async (mode) => {
+      const { user, action, getFileHeadContent, discardChanges } =
+        await openActions();
+      if (mode === "rejected")
+        getFileHeadContent.mockRejectedValue(new Error("IPC failed"));
+      else getFileHeadContent.mockResolvedValue({ code: CodeResult.Success });
+      await user.click(action);
+      expect(await screen.findByText("无法读取 Git 更改")).toBeVisible();
+      expect(screen.queryByText("确认放弃更改")).not.toBeInTheDocument();
+      expect(discardChanges).not.toHaveBeenCalled();
+    },
+  );
+
+  it("ignores an in-flight check when the linked file changes", async () => {
+    const { user, action, getFileHeadContent, updateSource } =
+      await openActions();
+    let resolve!: (value: GitFileContentResponse) => void;
+    getFileHeadContent.mockReturnValue(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    await user.click(action);
+    await waitFor(() => expect(getFileHeadContent).toHaveBeenCalledOnce());
+    act(() => updateSource({ ...source, filePath: "/notes/other.md" }));
+    await act(async () => resolve(changed));
+    expect(screen.queryByText("确认放弃更改")).not.toBeInTheDocument();
   });
 });
 

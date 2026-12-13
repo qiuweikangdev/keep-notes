@@ -22,6 +22,8 @@ import {
   flushEditorChange,
   richDocumentSessionManager,
 } from "./editor-runtime";
+import { showAppToast } from "@/lib/app-toast";
+import { useDiscardRequest, type DiscardTarget } from "./use-discard-request";
 import { discardFileChanges } from "./discard-file-changes";
 import { selectEditorToolbarSignature } from "./editor-view-selectors";
 
@@ -66,7 +68,14 @@ export function useEditorTabActions({
     openInExplorer,
   } = useElectron();
   const [isGitRepo, setIsGitRepo] = useState(false);
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [discardTarget, setDiscardTarget] = useState<DiscardTarget | null>(
+    null,
+  );
+  const checkDiscard = useDiscardRequest(repositoryRoot, {
+    getGitStatus,
+    getFileHeadContent,
+  });
+  useEffect(() => setDiscardTarget(null), [repositoryRoot]);
   const revealInFileManagerLabel = getRevealInFileManagerLabel(
     window.electronAPI?.getPlatform?.(),
   );
@@ -233,31 +242,53 @@ export function useEditorTabActions({
     });
   }, [flushEditorSnapshot, getTargetTab, groupId, repositoryRoot]);
 
+  const requestDiscard = async () => {
+    const current = getTargetTab();
+    if (
+      !current?.filePath ||
+      current.pendingFilePath ||
+      current.loadStatus !== "ready"
+    )
+      return;
+    const target = await checkDiscard(current.filePath);
+    const latest = getTargetTab();
+    if (
+      target &&
+      latest?.id === current.id &&
+      latest.filePath === target.filePath &&
+      !latest.pendingFilePath
+    )
+      setDiscardTarget(target);
+  };
+
   const handleDiscard = useCallback(async () => {
-    const currentTab = getTargetTab();
-    if (!currentTab?.filePath || !repositoryRoot) return;
+    if (!discardTarget || discardTarget.repositoryRoot !== repositoryRoot)
+      return;
     const result = await discardFileChanges(
       repositoryRoot,
-      currentTab.filePath,
+      discardTarget.filePath,
       {
         discardWorkingTreeFiles,
         getFileHeadContent,
         getGitStatus,
       },
+      { confirmedUntracked: discardTarget.untracked },
     );
-    if (result.noChanges) {
+    if (!result.success) showAppToast("放弃更改失败");
+    else if (result.noChanges) {
       showNoDiffChangesToast();
     }
   }, [
     discardWorkingTreeFiles,
     getFileHeadContent,
     getGitStatus,
-    getTargetTab,
+    discardTarget,
     repositoryRoot,
   ]);
 
   return {
-    confirmDiscard,
+    discardTarget,
+    requestDiscard,
     handleDiff,
     handleDiscard,
     handleModeToggle,
@@ -267,7 +298,9 @@ export function useEditorTabActions({
     onSplitDown,
     onSplitRight,
     revealInFileManagerLabel,
-    setConfirmDiscard,
+    onDiscardOpenChange: (open: boolean) => {
+      if (!open) setDiscardTarget(null);
+    },
     showGitActions: isGitRepo && Boolean(tab?.filePath && !tab.pendingFilePath),
     tab,
   };

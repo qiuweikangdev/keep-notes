@@ -143,6 +143,32 @@ interface QuickEditorBridgeWindow extends Window {
 const QUICK_EDITOR_GROUP_ID = "quick-editor";
 const QUICK_EDITOR_TAB_ID = "quick-editor-draft";
 
+type DiscardKind = "tracked" | "untracked";
+
+async function getQuickDiscardKind(
+  root: string,
+  relativePath: string,
+  content: string,
+): Promise<DiscardKind | "unchanged" | null> {
+  // 放弃只恢复到暂存区，不能把仅暂存的修改算在内。
+  const index = await window.gitAPI.getFileHeadContent(
+    root,
+    relativePath,
+    "INDEX",
+  );
+  if (index.code === CodeResult.Success) {
+    if (typeof index.data !== "string") return null;
+    return areDiffContentsEqual(index.data, content) ? "unchanged" : "tracked";
+  }
+
+  // 未跟踪文件即使是空文件也会被删除，必须通过 Git 状态确认。
+  const status = await window.gitAPI.getStatus(root);
+  return status.code === CodeResult.Success &&
+    status.data?.not_added.includes(relativePath)
+    ? "untracked"
+    : null;
+}
+
 function inlineContentHasText(content: unknown): boolean {
   if (typeof content === "string") return content.trim().length > 0;
   if (!Array.isArray(content)) return false;
@@ -289,7 +315,9 @@ export function QuickEditorWindow() {
     string | null
   >(null);
   const [isGitRepo, setIsGitRepo] = useState(false);
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState<DiscardKind | null>(
+    null,
+  );
 
   blockDragAutoScrollerRef.current ??= createRichEditorBlockDragAutoScroller(
     () => scrollContainerRef.current,
@@ -1330,49 +1358,86 @@ export function QuickEditorWindow() {
     });
   }, [getCurrentEditorContent, getGitHeadContent, showToast]);
 
-  const handleDiscard = useCallback(async () => {
-    const source = sourceRef.current;
-    if (!source?.filePath || !source.repositoryRoot) return;
+  useLayoutEffect(() => {
+    // 重新关联文件后，旧文件的确认不能用于当前文件。
+    setConfirmDiscard(null);
+  }, [linkedFilePath, linkedRepositoryRoot]);
 
-    const content = await getCurrentEditorContent();
-    const headContent = await getGitHeadContent(source);
-    if (headContent === null) {
-      showToast("无法读取 Git 更改");
-      return;
-    }
-    if (areDiffContentsEqual(headContent, content)) {
-      showToast(DIFF_NO_CHANGES_MESSAGE);
-      return;
-    }
+  const handleDiscard = useCallback(
+    async (confirmed: DiscardKind | null) => {
+      const source = sourceRef.current;
+      if (!source?.filePath || !source.repositoryRoot) return;
+      const revision = syncRevisionRef.current;
+      const isCurrent = () =>
+        isCurrentRevision(revision) && sourceRef.current === source;
+      const relativePath = toGitRelativePath(
+        source.repositoryRoot,
+        source.filePath,
+      );
 
-    await window.electronAPI.flushQuickEditorContent(source);
-    const result = await window.gitAPI.discardChanges(
-      source.repositoryRoot,
-      toGitRelativePath(source.repositoryRoot, source.filePath),
-    );
-    if (result.code !== CodeResult.Success) {
-      showToast("放弃更改失败");
-      return;
-    }
+      // 弹窗前和确认后各检查一次，文件若变成未跟踪状态，须重新确认删除。
+      const content = await getCurrentEditorContent();
+      if (!isCurrent()) return;
+      const kind = await getQuickDiscardKind(
+        source.repositoryRoot,
+        relativePath,
+        content,
+      ).catch(() => null);
+      if (!isCurrent()) return;
+      if (kind === null) {
+        showToast("无法读取 Git 更改");
+        return;
+      }
+      if (kind === "unchanged") {
+        showToast(DIFF_NO_CHANGES_MESSAGE);
+        return;
+      }
+      if (kind !== confirmed) {
+        // 菜单关闭时会异步归还焦点，避免立即打开的非模态确认框因此被关闭。
+        window.setTimeout(() => {
+          if (isCurrent()) setConfirmDiscard(kind);
+        }, 0);
+        return;
+      }
 
-    let restoredContent: string;
-    try {
-      restoredContent = await window.electronAPI.readFile(source.filePath);
-    } catch {
-      // 未追踪文件回滚后会被删除，浮窗转为未关联的空白草稿，不能重新同步写回。
-      await applyIncomingContent({ content: "", source: null });
-      return;
-    }
-    const restored = { content: restoredContent, source };
-    if (await applyIncomingContent(restored)) {
-      window.electronAPI.syncQuickEditorContent(restored);
-    }
-  }, [
-    applyIncomingContent,
-    getCurrentEditorContent,
-    getGitHeadContent,
-    showToast,
-  ]);
+      await window.electronAPI.flushQuickEditorContent(source);
+      if (!isCurrent()) return;
+      const result = await window.gitAPI.discardChanges(
+        source.repositoryRoot,
+        relativePath,
+      );
+      if (!isCurrent()) return;
+      if (result.code !== CodeResult.Success) {
+        showToast("放弃更改失败");
+        return;
+      }
+
+      let restoredContent: string;
+      try {
+        restoredContent = await window.electronAPI.readFile(source.filePath);
+      } catch {
+        if (!isCurrent()) return;
+        if (kind === "tracked") {
+          showToast("无法读取恢复后的文件");
+          return;
+        }
+        // 未追踪文件回滚后会被删除，浮窗转为未关联的空白草稿，不能重新同步写回。
+        await applyIncomingContent({ content: "", source: null });
+        return;
+      }
+      if (!isCurrent()) return;
+      const restored = { content: restoredContent, source };
+      if (await applyIncomingContent(restored)) {
+        window.electronAPI.syncQuickEditorContent(restored);
+      }
+    },
+    [
+      applyIncomingContent,
+      getCurrentEditorContent,
+      isCurrentRevision,
+      showToast,
+    ],
+  );
 
   const handleToggleEditorMode = useCallback(async () => {
     if (editorMode === "rich") {
@@ -1454,6 +1519,7 @@ export function QuickEditorWindow() {
   ]);
 
   const editorIsHidden = isCollapsed || collapseTarget === true;
+  const discardFileName = linkedFilePath?.split(/[\\/]/).pop() ?? "当前文件";
   const showMoreActions = !editorIsHidden && hasMoreActionsHeight;
   const revealInFileManagerLabel = getRevealInFileManagerLabel(
     window.electronAPI?.getPlatform?.(),
@@ -1522,7 +1588,7 @@ export function QuickEditorWindow() {
                 linkedFilePath ? revealInFileManagerLabel : undefined
               }
               onCompare={isGitRepo ? () => void handleCompare() : undefined}
-              onDiscard={isGitRepo ? () => setConfirmDiscard(true) : undefined}
+              onDiscard={isGitRepo ? () => void handleDiscard(null) : undefined}
               onCloseWindow={() => window.electronAPI.closeQuickEditorWindow()}
             />
           )}
@@ -1668,13 +1734,19 @@ export function QuickEditorWindow() {
         ) : null}
       </main>
       <ConfirmDialog
-        open={confirmDiscard}
-        onOpenChange={setConfirmDiscard}
+        open={confirmDiscard !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDiscard(null);
+        }}
         title="确认放弃更改"
-        description={`确定要放弃 "${linkedFilePath?.split(/[\\/]/).pop() ?? "当前文件"}" 的更改吗？`}
+        description={
+          confirmDiscard === "untracked"
+            ? `"${discardFileName}" 是未跟踪文件，放弃更改将删除该文件。确定要删除吗？`
+            : `确定要放弃 "${discardFileName}" 的更改吗？`
+        }
         variant="warning"
         confirmText="确定"
-        onConfirm={() => void handleDiscard()}
+        onConfirm={() => void handleDiscard(confirmDiscard)}
       />
       {diffState ? (
         <QuickEditorDiffDialog

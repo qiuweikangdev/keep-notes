@@ -40,6 +40,7 @@ import {
   flushEditorChange,
   editorSaveCoordinator,
 } from "../lib/editor-runtime";
+import { getDiscardDescription } from "../lib/use-discard-request";
 import { useEditorTabActions } from "../lib/use-editor-tab-actions";
 import { EditorToolbar } from "./editor-toolbar";
 
@@ -140,7 +141,6 @@ export function EditorTabBar({
     tabWidth: number | null;
     renamePath?: string;
   } | null>(null);
-  const [discardTabId, setDiscardTabId] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<{
     id: string;
     path: string;
@@ -339,7 +339,8 @@ export function EditorTabBar({
   };
 
   const {
-    confirmDiscard,
+    discardTarget,
+    requestDiscard,
     handleDiff,
     handleDiscard,
     handleModeToggle,
@@ -349,13 +350,12 @@ export function EditorTabBar({
     onSplitDown,
     onSplitRight,
     revealInFileManagerLabel,
-    setConfirmDiscard,
+    onDiscardOpenChange,
     showGitActions,
     tab: contextTab,
   } = useEditorTabActions({
     groupId,
-    // 确认弹窗关闭右键菜单后仍需锁定原标签，避免误操作当前激活标签。
-    tabId: discardTabId ?? contextMenu?.tabId,
+    tabId: contextMenu?.tabId,
     onNewTab: handleNewTab,
     onSplitRight: () => handleSplit("horizontal", contextMenu?.tabId),
     onSplitDown: () => handleSplit("vertical", contextMenu?.tabId),
@@ -881,9 +881,8 @@ export function EditorTabBar({
                     icon={<Undo2 className="h-3.5 w-3.5" />}
                     onClick={() => {
                       if (!contextMenu) return;
-                      setDiscardTabId(contextMenu.tabId);
+                      void requestDiscard();
                       setContextMenu(null);
-                      setConfirmDiscard(true);
                     }}
                   >
                     放弃更改
@@ -895,13 +894,10 @@ export function EditorTabBar({
           )
         : null}
       <ConfirmDialog
-        open={confirmDiscard}
-        onOpenChange={(open) => {
-          setConfirmDiscard(open);
-          if (!open) setDiscardTabId(null);
-        }}
+        open={!!discardTarget}
+        onOpenChange={onDiscardOpenChange}
         title="确认放弃更改"
-        description={`确定要放弃 "${contextTab?.filePath?.split(/[\\/]/).pop() ?? "当前文件"}" 的更改吗？`}
+        description={getDiscardDescription(discardTarget)}
         variant="warning"
         confirmText="确定"
         onConfirm={handleDiscard}

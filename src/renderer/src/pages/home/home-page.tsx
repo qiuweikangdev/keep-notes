@@ -25,6 +25,10 @@ import { areDiffContentsEqual } from "@/features/diff/lib/diff-content";
 import { useDiffStore } from "@/store/diff.store";
 import { useDiffPanelStore } from "@/features/diff/store/diff-panel.store";
 import { useTreeStore } from "@/store/tree.store";
+import {
+  getDiscardDescription,
+  useDiscardRequest,
+} from "@/features/editor/lib/use-discard-request";
 import { discardFileChanges } from "@/features/editor/lib/discard-file-changes";
 import {
   APP_TOAST_EVENT,
@@ -120,11 +124,17 @@ function HomePageContent() {
   const repositoryRoot = useTreeStore((state) => state.treeRoot?.key ?? null);
   const [discardTarget, setDiscardTarget] = useState<{
     source: "diff" | "tab";
+    untracked?: boolean;
     filePath: string;
     repositoryRoot: string;
   } | null>(null);
   const confirmDiscardOpenRef = useRef(false);
   const tabFilePath = editorActions.tab?.filePath;
+  const checkTabDiscard = useDiscardRequest(
+    repositoryRoot,
+    electron,
+    tabFilePath,
+  );
   const tabGitActions =
     editorActions.showGitActions &&
     editorActions.tab?.loadStatus !== "loading" &&
@@ -137,12 +147,10 @@ function HomePageContent() {
       ? {
           onDiff: editorActions.handleDiff,
           // 确认期间可能切换标签或分屏，固定菜单选中时的文件。
-          onRequestDiscard: () =>
-            setDiscardTarget({
-              source: "tab",
-              filePath: tabFilePath,
-              repositoryRoot,
-            }),
+          onRequestDiscard: async () => {
+            const target = await checkTabDiscard(tabFilePath);
+            if (target) setDiscardTarget({ source: "tab", ...target });
+          },
         }
       : undefined;
   const [toast, setToast] = useState<{
@@ -179,7 +187,6 @@ function HomePageContent() {
   }, [loadTree, openFile]);
 
   const fileName = filePath?.split(/[\\/]/).pop() || "";
-  const discardFileName = discardTarget?.filePath.split(/[\\/]/).pop();
 
   useEffect(() => {
     return () => {
@@ -226,9 +233,13 @@ function HomePageContent() {
 
   const handleRequestDiscard = useCallback(() => {
     if (!filePath || !repositoryRoot) return;
+    if (areDiffContentsEqual(oldContent, newContent)) {
+      showToastMessage(DIFF_NO_CHANGES_MESSAGE);
+      return;
+    }
     confirmDiscardOpenRef.current = true;
     setDiscardTarget({ source: "diff", filePath, repositoryRoot });
-  }, [filePath, repositoryRoot]);
+  }, [filePath, repositoryRoot, oldContent, newContent, showToastMessage]);
 
   const handleDiffClose = useCallback(() => {
     // 确认框通过 Portal 打开时会被外层 Dialog 识别为外部交互，此时不能清空差异状态。
@@ -253,7 +264,7 @@ function HomePageContent() {
   ]);
 
   const handleConfirmDiscard = async () => {
-    // 二次确认后再判断是否存在可放弃内容，避免提前跳过确认弹窗。
+    // 确认期间差异可能已被其他操作消除。
     if (!discardTarget || discardTarget.repositoryRoot !== repositoryRoot)
       return;
     const fromDiff = discardTarget.source === "diff";
@@ -267,9 +278,9 @@ function HomePageContent() {
       discardTarget.repositoryRoot,
       discardTarget.filePath,
       electron,
-      {
-        skipChangeCheck: fromDiff,
-      },
+      fromDiff
+        ? { skipChangeCheck: true }
+        : { confirmedUntracked: discardTarget.untracked },
     );
     if (!result.success) {
       showToastMessage("放弃更改失败", "error");
@@ -426,7 +437,7 @@ function HomePageContent() {
         open={discardTarget !== null}
         onOpenChange={handleConfirmDiscardOpenChange}
         title="确认放弃更改"
-        description={`确定要放弃 "${discardFileName || "当前文件"}" 的更改吗？${discardTarget?.source === "tab" ? "如果 Git 尚未跟踪此文件，文件将被删除。" : ""}`}
+        description={getDiscardDescription(discardTarget)}
         variant="warning"
         confirmText="确定"
         onConfirm={handleConfirmDiscard}

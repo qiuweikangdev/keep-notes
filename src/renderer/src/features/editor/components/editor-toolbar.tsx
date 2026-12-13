@@ -13,6 +13,7 @@ import {
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
+import { getDiscardDescription } from "../lib/use-discard-request";
 import { useEditorTabActions } from "../lib/use-editor-tab-actions";
 
 interface EditorToolbarProps {
@@ -29,14 +30,15 @@ export function EditorToolbar({
   onSplitDown,
 }: EditorToolbarProps) {
   const {
-    confirmDiscard,
+    discardTarget,
+    requestDiscard,
     handleDiff,
     handleDiscard,
     handleModeToggle,
     handleOpenFloatingWindow,
     handleRevealInFileManager,
     revealInFileManagerLabel,
-    setConfirmDiscard,
+    onDiscardOpenChange,
     showGitActions,
     tab,
   } = useEditorTabActions({
@@ -139,7 +141,7 @@ export function EditorToolbar({
                 </EditorActionMenuItem>
                 <EditorActionMenuItem
                   icon={<Undo2 className="h-3.5 w-3.5" />}
-                  onSelect={() => setConfirmDiscard(true)}
+                  onSelect={() => void requestDiscard()}
                 >
                   放弃更改
                 </EditorActionMenuItem>
@@ -149,10 +151,10 @@ export function EditorToolbar({
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
       <ConfirmDialog
-        open={confirmDiscard}
-        onOpenChange={setConfirmDiscard}
+        open={!!discardTarget}
+        onOpenChange={onDiscardOpenChange}
         title="确认放弃更改"
-        description={`确定要放弃 "${tab?.filePath?.split(/[\\/]/).pop() ?? "当前文件"}" 的更改吗？`}
+        description={getDiscardDescription(discardTarget)}
         variant="warning"
         confirmText="确定"
         onConfirm={handleDiscard}

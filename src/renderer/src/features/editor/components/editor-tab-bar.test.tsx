@@ -19,11 +19,16 @@ import {
 } from "../lib/editor-runtime";
 import { showAppToast } from "@/lib/app-toast";
 
-const tabMocks = vi.hoisted(() => ({ renameItem: vi.fn() }));
+const tabMocks = vi.hoisted(() => ({
+  renameItem: vi.fn(),
+  detectGitRepo: vi.fn(),
+  getGitStatus: vi.fn(),
+  discardWorkingTreeFiles: vi.fn(),
+}));
 vi.mock("@/lib/app-toast", () => ({ showAppToast: vi.fn() }));
 
 vi.mock("@/hooks/use-electron", () => ({
-  useElectron: () => ({ renameItem: tabMocks.renameItem }),
+  useElectron: () => tabMocks,
 }));
 vi.mock("./editor-toolbar", () => ({
   EditorToolbar: () => <button type="button" aria-label="标签页操作" />,
@@ -436,6 +441,38 @@ describe("editor tab keyboard interaction", () => {
       "向右拆分",
       "向下拆分",
     ]);
+  });
+
+  it("keeps a background tab as the discard target after the menu closes", async () => {
+    useUIStore.setState({ layout: "minimal" });
+    useTreeStore.setState({ treeRoot: { key: "/notes", title: "notes" } });
+    tabMocks.detectGitRepo.mockResolvedValue({
+      code: CodeResult.Success,
+      data: { isGitRepo: true },
+    });
+    tabMocks.getGitStatus.mockResolvedValue({
+      code: CodeResult.Success,
+      data: {
+        files: [{ path: "two.md", working_dir: "M" }],
+        not_added: [],
+      },
+    });
+    tabMocks.discardWorkingTreeFiles.mockResolvedValue({
+      code: CodeResult.Success,
+    });
+    render(<EditorTabBar groupId="group" />);
+    fireEvent.contextMenu(screen.getAllByRole("tab")[1]);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "放弃更改" }));
+    expect(await screen.findByText(/确定要放弃 "two.md"/)).toBeInTheDocument();
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(tabMocks.discardWorkingTreeFiles).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    await waitFor(() =>
+      expect(tabMocks.discardWorkingTreeFiles).toHaveBeenCalledWith("/notes", [
+        "two.md",
+      ]),
+    );
+    expect(useEditorStore.getState().panelGroups[0].activeTabId).toBe("one");
   });
 
   it("applies migrated actions to the tab that opened the context menu", async () => {

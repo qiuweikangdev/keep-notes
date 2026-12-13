@@ -25,59 +25,113 @@ interface DiscardFileChangesResult {
 
 interface DiscardFileChangesOptions {
   skipChangeCheck?: boolean;
+  confirmedUntracked?: boolean;
 }
 
-// 放弃某个文件的全部编辑器内更改与磁盘工作区修改。
-// 用于工具栏、diff 弹窗等多入口的"放弃更改"操作。
+type DiscardReader = Pick<
+  ReturnType<typeof useElectron>,
+  "getGitStatus" | "getFileHeadContent"
+>;
+type DiscardState = "changed" | "untracked" | "unchanged" | "error";
+
+// 只检查工作区和编辑缓冲区，不能为了显示提示就暂停保存、写盘或恢复文件。
+export async function checkFileDiscard(
+  repositoryRoot: string,
+  filePath: string,
+  electron: DiscardReader,
+): Promise<DiscardState> {
+  const relativePath = toGitRelativePath(repositoryRoot, filePath);
+  const path = toEditorFilePath(repositoryRoot, relativePath);
+  const key = gitDocumentKey(path);
+  const matches = (file: string) =>
+    gitDocumentKey(toEditorFilePath(repositoryRoot, file)) === key;
+  const getTabs = () =>
+    useEditorStore
+      .getState()
+      .panelGroups.flatMap((group) =>
+        group.tabs.flatMap((tab) =>
+          tab.filePath && gitDocumentKey(tab.filePath) === key
+            ? [{ groupId: group.id, tab }]
+            : [],
+        ),
+      );
+  try {
+    const tabs = getTabs();
+    if (
+      tabs.some(({ tab }) => tab.pendingFilePath || tab.loadStatus !== "ready")
+    )
+      return "error";
+    // 先让分栏、富文本和源码输入同步到内存。isDirty 为真时也可能已经撤销到原文。
+    await Promise.all(
+      tabs.map(({ groupId, tab }) => flushEditorChange(groupId, tab.id)),
+    );
+    if (
+      richDocumentSessionManager.getRuntime(path)?.hasPendingDocumentChange?.()
+    ) {
+      await richDocumentSessionManager.serializePendingChange(path);
+    }
+    const result = await electron.getGitStatus(repositoryRoot);
+    if (result.code !== CodeResult.Success || !result.data) return "error";
+    const status = result.data;
+    const entry = status.files.find((file) => matches(file.path));
+    if (entry?.working_dir === "?" || status.not_added.some(matches))
+      return "untracked";
+    // Git 短状态第二列才代表可放弃的更改。只有暂存区变化时，不能拿 HEAD 作比较。
+    if (
+      entry
+        ? entry.working_dir.trim() && entry.working_dir !== "!"
+        : !status.staged.some(matches) &&
+          (status.modified.some(matches) || status.deleted.some(matches))
+    )
+      return "changed";
+    if (!tabs.length || isImageFile(path)) return "unchanged";
+
+    const index = await electron.getFileHeadContent(
+      repositoryRoot,
+      relativePath,
+      "INDEX",
+    );
+    if (index.code !== CodeResult.Success || typeof index.data !== "string")
+      return "error";
+    const baseline = index.data;
+    const differs = (content: string) =>
+      !areDiffContentsEqual(baseline, content);
+    if (getTabs().some(({ tab }) => differs(tab.content))) return "changed";
+    for (const pending of editorSaveCoordinator.getPendingPaths()) {
+      if (gitDocumentKey(pending) !== key) continue;
+      const content = editorSaveCoordinator.getPendingContent(pending);
+      if (content !== null && differs(content)) return "changed";
+    }
+    return richDocumentSessionManager
+      .getRuntime(path)
+      ?.hasPendingDocumentChange?.() ||
+      backgroundEditorSaveCoordinator.hasPending(path)
+      ? "changed"
+      : "unchanged";
+  } catch {
+    return "error";
+  }
+}
+
+// 用户确认期间内容可能已被其他窗口恢复，执行前再检查一次。
 export async function discardFileChanges(
   repositoryRoot: string,
   filePath: string,
-  electron: Pick<
-    ReturnType<typeof useElectron>,
-    "getGitStatus" | "getFileHeadContent" | "discardWorkingTreeFiles"
-  >,
+  electron: DiscardReader &
+    Pick<ReturnType<typeof useElectron>, "discardWorkingTreeFiles">,
   options: DiscardFileChangesOptions = {},
 ): Promise<DiscardFileChangesResult> {
   const relativePath = toGitRelativePath(repositoryRoot, filePath);
-  const editorFilePath = toEditorFilePath(repositoryRoot, relativePath);
-  const matchingTabs = useEditorStore
-    .getState()
-    .panelGroups.flatMap((group) =>
-      group.tabs.filter(
-        (tab) =>
-          tab.filePath &&
-          gitDocumentKey(tab.filePath) === gitDocumentKey(editorFilePath),
-      ),
-    );
-  const hasEditorChange = matchingTabs.some((tab) => tab.isDirty);
-
-  const statusResult = options.skipChangeCheck
-    ? undefined
-    : await electron.getGitStatus(repositoryRoot);
-  if (
-    !hasEditorChange &&
-    statusResult?.code === CodeResult.Success &&
-    statusResult.data &&
-    !hasDiscardableFileChange(statusResult.data, relativePath)
-  ) {
-    if (matchingTabs.length === 0) {
-      return { success: true, noChanges: true };
-    }
-    // 保存状态与 Git 状态都可能短暂为 clean，最终仍需以编辑器文本和 HEAD 的差异为准。
-    const headResult = await electron.getFileHeadContent(
-      repositoryRoot,
-      relativePath,
-    );
-    const hasEditorContentChange =
-      headResult.code === CodeResult.Success &&
-      matchingTabs.some(
-        (tab) => !areDiffContentsEqual(headResult.data ?? "", tab.content),
-      );
-    if (!hasEditorContentChange) {
-      return { success: true, noChanges: true };
-    }
+  if (!options.skipChangeCheck) {
+    const state = await checkFileDiscard(repositoryRoot, filePath, electron);
+    if (state === "unchanged") return { success: true, noChanges: true };
+    // 文件在确认期间变成未跟踪时，旧的恢复确认不能授权删除。
+    if (
+      state === "error" ||
+      (state === "untracked" && !options.confirmedUntracked)
+    )
+      return { success: false };
   }
-
   const result = await electron.discardWorkingTreeFiles(repositoryRoot, [
     relativePath,
   ]);
@@ -224,41 +278,6 @@ export async function discardEditorFiles(
   } finally {
     paused.release(discarded);
   }
-}
-
-function hasDiscardableFileChange(
-  status: NonNullable<
-    Awaited<ReturnType<ReturnType<typeof useElectron>["getGitStatus"]>>["data"]
-  >,
-  filePath: string,
-): boolean {
-  const normalizedPath = normalizeGitPath(filePath);
-  const directPaths = [
-    ...status.created,
-    ...status.not_added,
-    ...status.modified,
-    ...status.deleted,
-    ...status.staged,
-    ...status.conflicted,
-  ];
-
-  return (
-    directPaths.some(
-      (candidate) => normalizeGitPath(candidate) === normalizedPath,
-    ) ||
-    status.files.some(
-      (file) => normalizeGitPath(file.path) === normalizedPath,
-    ) ||
-    status.renamed.some(
-      (file) =>
-        normalizeGitPath(file.from) === normalizedPath ||
-        normalizeGitPath(file.to) === normalizedPath,
-    )
-  );
-}
-
-function normalizeGitPath(path: string): string {
-  return path.replace(/\\/g, "/").toLocaleLowerCase();
 }
 
 // diff 入口可能传入 Git 相对路径，编辑器、缓存和保存队列统一使用绝对路径。
