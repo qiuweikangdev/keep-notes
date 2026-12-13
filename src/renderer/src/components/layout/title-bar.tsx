@@ -86,7 +86,7 @@ export function TitleBar({
   const setAppearance = useEditorStore((state) => state.setAppearance);
   const { isDark, toggleTheme } = useTheme({ transparentBackground: true });
   const [isGitOpen, setIsGitOpen] = useState(false);
-  const [isGitRepo, setIsGitRepo] = useState(false);
+  const [gitRoot, setGitRoot] = useState<string | null>(null);
   const [externalOpenApps, setExternalOpenApps] = useState<ExternalOpenApp[]>(
     [],
   );
@@ -218,28 +218,31 @@ export function TitleBar({
     };
   }, []);
 
-  // 检测 Git 仓库
+  const workspaceRoot = treeRoot?.key;
+  const isGitRepo = !!workspaceRoot && workspaceRoot === gitRoot;
   useEffect(() => {
-    const checkGitRepo = async () => {
-      const dir = treeRoot?.key;
-      if (!dir) {
-        setIsGitRepo(false);
-        return;
-      }
-
-      try {
-        const result = await detectGitRepo(dir);
-        setIsGitRepo(
-          result.code === CodeResult.Success && result.data?.isGitRepo === true,
-        );
-      } catch (error) {
-        console.error("Git detect error:", error);
-        setIsGitRepo(false);
-      }
+    // 仅根路径变化时重新检测，避免文件树刷新重复发起请求或旧结果覆盖当前仓库。
+    let current = true;
+    setGitRoot(null);
+    if (!workspaceRoot) return;
+    void detectGitRepo(workspaceRoot).then(
+      (result) => {
+        if (
+          current &&
+          result.code === CodeResult.Success &&
+          result.data?.isGitRepo
+        ) {
+          setGitRoot(workspaceRoot);
+        }
+      },
+      () => {
+        if (current) setGitRoot(null);
+      },
+    );
+    return () => {
+      current = false;
     };
-
-    checkGitRepo();
-  }, [treeRoot, detectGitRepo]);
+  }, [workspaceRoot, detectGitRepo]);
 
   useEffect(() => {
     let isMounted = true;

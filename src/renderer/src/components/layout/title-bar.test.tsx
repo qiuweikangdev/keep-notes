@@ -87,6 +87,28 @@ vi.mock("@/store/tree.store", () => ({
 }));
 
 describe("TitleBar", () => {
+  it("ignores old Git detection results and same-root tree refreshes", async () => {
+    let finish!: (result: unknown) => void;
+    testState.detectGitRepo.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    testState.treeRoot = { key: "/one", title: "one" };
+    const view = render(
+      <TitleBar collapsed={false} onToggleCollapse={vi.fn()} />,
+    );
+    testState.treeRoot = { key: "/two", title: "two" };
+    view.rerender(<TitleBar collapsed={false} onToggleCollapse={vi.fn()} />);
+    await act(async () => {
+      finish({ code: CodeResult.Success, data: { isGitRepo: true } });
+    });
+    expect(screen.queryByTitle("Git 操作")).toBeNull();
+    testState.treeRoot = { ...testState.treeRoot };
+    view.rerender(<TitleBar collapsed={false} onToggleCollapse={vi.fn()} />);
+    expect(testState.detectGitRepo).toHaveBeenCalledTimes(2);
+  });
+
   it("drags from compact header whitespace without dragging interactive tabs", async () => {
     render(
       <TitleBar
