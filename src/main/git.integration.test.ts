@@ -9,6 +9,17 @@ import { commit, getCommitFileContent, getFileHeadContent, push } from "./git";
 
 const execute = promisify(execFile);
 
+function isolateGitEnvironment(root: string) {
+  // 真实仓库测试只读临时目录的配置，避免从测试启动器继承宿主的仓库、钩子与认证设置。
+  for (const key of Object.keys(process.env)) {
+    if (key.startsWith("GIT_")) vi.stubEnv(key, undefined);
+  }
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  vi.stubEnv("HOME", root);
+  vi.stubEnv("XDG_CONFIG_HOME", root);
+  vi.stubEnv("GIT_ALLOW_PROTOCOL", "file");
+}
+
 it("preserves binary image bytes across HEAD, INDEX, additions, deletions and history renames", async () => {
   const root = await fs.mkdtemp(
     path.join(os.tmpdir(), "keep-notes-git-images-"),
@@ -19,6 +30,7 @@ it("preserves binary image bytes across HEAD, INDEX, additions, deletions and hi
   const url = (buffer: Buffer) =>
     `data:image/png;base64,${buffer.toString("base64")}`;
   try {
+    isolateGitEnvironment(root);
     await git(["init", "--initial-branch=main"]);
     await git(["config", "user.name", "Image test"]);
     await git(["config", "user.email", "image@invalid.test"]);
@@ -97,6 +109,7 @@ it("preserves binary image bytes across HEAD, INDEX, additions, deletions and hi
       ).data,
     ).toEqual({ oldContent: url(staged), newContent: "" });
   } finally {
+    vi.unstubAllEnvs();
     await fs.rm(root, { recursive: true, force: true });
   }
 });
@@ -110,6 +123,7 @@ it("commits and pushes to a local remote with the inherited hook environment", a
   const git = (args: string[]) => execute("git", args, { cwd: root });
 
   try {
+    isolateGitEnvironment(root);
     await git(["init", "--bare", remote]);
     await git(["init", "--initial-branch=main", workingTree]);
     await git(["-C", workingTree, "config", "user.name", "Git chain test"]);
