@@ -1,3 +1,20 @@
+## [2.27.1](https://github.com/qiuweikangdev/keep-notes/compare/v2.27.0...v2.27.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* coordinate update installation with application shutdown ([653a29c](https://github.com/qiuweikangdev/keep-notes/commit/653a29c47e6c275abe0c345a2a87e00e121bae7a))
+* prevent installation before update packages are ready ([78afe37](https://github.com/qiuweikangdev/keep-notes/commit/78afe37a744f29342bff91c913db17205aadf0f1))
+* reconcile editor dirty state after automatic saves ([cb009d0](https://github.com/qiuweikangdev/keep-notes/commit/cb009d0dd457c6db683ad3aac7c6835364931d5e))
+* restore editor input when update verification times out ([5d85065](https://github.com/qiuweikangdev/keep-notes/commit/5d85065414aafa6c2f85cbc8464e93ea6f5b11ee))
+* save all editor documents before installing updates ([d05dece](https://github.com/qiuweikangdev/keep-notes/commit/d05dece77777498dda0310aacc5f12cb28eeec6e))
+
+
+## Commit Summary
+
+- Compared with: v2.27.0
+- Total commits: 5
+
 # [2.27.0](https://github.com/qiuweikangdev/keep-notes/compare/v2.26.1...v2.27.0) (2026-12-13)
 
 
