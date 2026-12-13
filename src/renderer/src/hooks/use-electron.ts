@@ -27,6 +27,7 @@ import { selectFileOpenTabId } from "@/features/editor/lib/editor-tab-opening";
 import { normalizeRichDocumentPath } from "@/features/editor/lib/rich-document-surface-registry";
 import { findNodeByKey } from "@/features/file-tree/utils";
 import { getDirectoriesToRefresh } from "@/features/file-tree/tree-data";
+import { detectGitRepo } from "@/features/git/lib/detect-git-repo";
 import {
   selectAddRecentFolder,
   selectIncrementReloadKey,
@@ -671,11 +672,6 @@ export function useElectron() {
   }, [githubInfo]);
 
   // 新增的 Git 操作方法
-
-  // 检测是否为 Git 仓库
-  const detectGitRepo = useCallback(async (dirPath: string) => {
-    return window.gitAPI.detect(dirPath);
-  }, []);
 
   // 获取当前分支
   const getCurrentBranch = useCallback(async (dirPath: string) => {
