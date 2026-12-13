@@ -269,6 +269,7 @@ export type AppUpdateStatus =
   | "available"
   | "not-available"
   | "downloading"
+  | "preparing"
   | "downloaded"
   | "installing"
   | "canceled"

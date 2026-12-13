@@ -347,6 +347,28 @@ describe("SettingsPage about tab", () => {
     });
   });
 
+  it("does not overwrite package preparation with the earlier settings query", async () => {
+    render(<SettingsPage />);
+    const publish = vi.mocked(window.electronAPI.onUpdateState).mock
+      .calls[0][0];
+    await act(async () =>
+      publish({ status: "preparing", currentVersion: "2.0.0" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /关于/ }));
+    expect(screen.getByText("正在准备更新…")).toBeVisible();
+    expect(screen.getByRole("button", { name: "检查更新" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "立即安装" })).toBeNull();
+    expect(electronAPI.checkForUpdates).not.toHaveBeenCalled();
+    act(() =>
+      publish({
+        status: "downloaded",
+        currentVersion: "2.0.0",
+        version: "2.1.0",
+      }),
+    );
+    expect(screen.getByRole("button", { name: "立即安装" })).toBeEnabled();
+  });
+
   it("keeps a downloaded package ready for retry and disables duplicate installation", async () => {
     const downloaded = {
       currentVersion: "2.0.0",

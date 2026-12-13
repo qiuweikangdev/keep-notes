@@ -110,6 +110,7 @@ export class AppUpdateController {
     if (
       this.state.status === "checking" ||
       this.state.status === "downloading" ||
+      this.state.status === "preparing" ||
       this.state.status === "downloaded" ||
       this.state.status === "installing"
     ) {
@@ -163,7 +164,12 @@ export class AppUpdateController {
   }
 
   cancelUpdate(): AppUpdateState {
-    if (this.state.status !== "downloading") return this.getState();
+    if (
+      this.state.status !== "downloading" &&
+      this.state.status !== "preparing"
+    )
+      return this.getState();
+    this.pendingUpdateAppPath = null;
     this.cancellationToken?.cancel();
     this.cancellationToken = null;
     return this.setState({
@@ -179,7 +185,10 @@ export class AppUpdateController {
       return this.getState();
     }
 
-    this.cancellationToken = this.createCancellationToken();
+    const token = this.createCancellationToken();
+    const version = this.state.version;
+    this.pendingUpdateAppPath = null;
+    this.cancellationToken = token;
     this.setState({
       status: "downloading",
       currentVersion: this.app.getVersion(),
@@ -189,19 +198,33 @@ export class AppUpdateController {
     });
 
     try {
-      const downloadedFiles = await this.updater.downloadUpdate(
-        this.cancellationToken,
-      );
-
-      if (this.platform === "darwin" && downloadedFiles.length > 0) {
-        this.pendingUpdateAppPath = await prepareMacUpdatePackage({
+      // update-downloaded 事件早于下载 Promise 返回，在 macOS 还必须等解压与签名校验完成。
+      const downloadedFiles = await this.updater.downloadUpdate(token);
+      if (this.cancellationToken !== token) return this.getState();
+      if (this.platform === "darwin") {
+        this.setState({
+          ...this.state,
+          status: "preparing",
+          message: "正在准备更新…",
+        });
+        const appPath = await prepareMacUpdatePackage({
           downloadedFiles,
           tempRoot: this.app.getPath("temp"),
         });
+        if (this.cancellationToken !== token) return this.getState();
+        this.pendingUpdateAppPath = appPath;
       }
-    } catch (error) {
-      if (this.getState().status === "canceled") return this.getState();
       this.cancellationToken = null;
+      return this.setState({
+        status: "downloaded",
+        currentVersion: this.app.getVersion(),
+        version,
+        message: `v${version} 已下载，重启应用后安装。`,
+      });
+    } catch (error) {
+      if (this.cancellationToken !== token) return this.getState();
+      this.cancellationToken = null;
+      this.pendingUpdateAppPath = null;
       this.setState({
         status: "error",
         currentVersion: this.app.getVersion(),
@@ -295,6 +318,8 @@ export class AppUpdateController {
 
   private registerUpdaterEvents(): void {
     this.updater.on("update-available", (info: UpdateInfo) => {
+      if (this.state.status !== "checking" && this.state.status !== "idle")
+        return;
       this.setState({
         status: "available",
         currentVersion: this.app.getVersion(),
@@ -304,6 +329,7 @@ export class AppUpdateController {
     });
 
     this.updater.on("update-not-available", () => {
+      if (this.state.status !== "checking") return;
       this.setState({
         status: "not-available",
         currentVersion: this.app.getVersion(),
@@ -312,6 +338,7 @@ export class AppUpdateController {
     });
 
     this.updater.on("download-progress", (progress: ProgressInfo) => {
+      if (this.state.status !== "downloading") return;
       this.setState({
         status: "downloading",
         currentVersion: this.app.getVersion(),
@@ -326,18 +353,12 @@ export class AppUpdateController {
       });
     });
 
-    this.updater.on("update-downloaded", (info: UpdateInfo) => {
-      this.cancellationToken = null;
-      this.setState({
-        status: "downloaded",
-        currentVersion: this.app.getVersion(),
-        version: info.version,
-        progress: this.state.progress,
-        message: "更新已下载，重启应用后安装。",
-      });
-    });
-
     this.updater.on("update-cancelled", (info: UpdateInfo) => {
+      if (
+        this.state.status !== "downloading" ||
+        this.state.version !== info.version
+      )
+        return;
       this.cancellationToken = null;
       this.setState({
         status: "canceled",
@@ -352,7 +373,11 @@ export class AppUpdateController {
         this.installFailed(error);
         return;
       }
-      if (this.getState().status === "canceled") return;
+      if (
+        this.state.status === "canceled" ||
+        this.state.status === "downloaded"
+      )
+        return;
       this.cancellationToken = null;
       this.setState({
         status: "error",

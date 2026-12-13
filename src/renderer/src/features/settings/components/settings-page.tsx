@@ -85,6 +85,8 @@ function getUpdateStatusText(state: AppUpdateState): string {
       return "";
     case "downloading":
       return state.version ? `正在下载 v${state.version}` : "正在下载更新...";
+    case "preparing":
+      return "正在准备更新…";
     case "downloaded":
       if (state.message) return state.message;
       return state.version
@@ -161,8 +163,10 @@ export function SettingsPage() {
 
     let isMounted = true;
     setIsZoomLoading(true);
+    let receivedUpdate = false;
     const unsubscribe = window.electronAPI.onUpdateState((state) => {
       if (!isMounted) return;
+      receivedUpdate = true;
       setUpdateState(state);
     });
 
@@ -174,7 +178,8 @@ export function SettingsPage() {
     ]).then(([info, state, apps, currentZoomFactor]) => {
       if (!isMounted) return;
       setAppInfo(info);
-      setUpdateState(state);
+      // 加载设置期间收到的新进度不能被较早的查询结果覆盖。
+      if (!receivedUpdate) setUpdateState(state);
       setExternalOpenApps(apps);
       setZoomFactor(currentZoomFactor);
       setIsZoomLoading(false);
@@ -189,6 +194,7 @@ export function SettingsPage() {
   useEffect(() => {
     if (
       activeTab !== "about" ||
+      updateState.status === "preparing" ||
       updateState.status === "downloaded" ||
       updateState.status === "installing"
     )
@@ -596,6 +602,7 @@ export function SettingsPage() {
                       disabled={
                         updateState.status === "checking" ||
                         updateState.status === "downloading" ||
+                        updateState.status === "preparing" ||
                         updateState.status === "downloaded" ||
                         updateState.status === "installing"
                       }

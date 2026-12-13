@@ -187,6 +187,72 @@ describe("AppUpdateController", () => {
     return controller;
   }
 
+  it("waits for the current macOS package to be prepared before enabling installation", async () => {
+    let finish!: (path: string) => void;
+    vi.mocked(prepareMacUpdatePackage).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const controller = createController();
+    const save = vi.fn();
+    updater.emit("update-available", { version: "2.1.0" });
+    updater.downloadUpdate.mockImplementation(async () => {
+      updater.emit("update-downloaded", { version: "2.1.0" });
+      expect(controller.getState().status).toBe("downloading");
+      return ["/cache/update.zip"];
+    });
+    const downloading = controller.downloadUpdate();
+    await vi.waitFor(() =>
+      expect(controller.getState().status).toBe("preparing"),
+    );
+    await controller.installUpdate(save);
+    await controller.checkForUpdates();
+    await controller.downloadUpdate();
+    updater.emit("download-progress", { percent: 100 });
+    expect(controller.getState().status).toBe("preparing");
+    expect(save).not.toHaveBeenCalled();
+    expect(updater.downloadUpdate).toHaveBeenCalledOnce();
+    finish("/tmp/Current.app");
+    expect((await downloading).status).toBe("downloaded");
+  });
+
+  it("ignores late package completion after cancellation and does not reuse it on failed preparation", async () => {
+    let finish!: (path: string) => void;
+    vi.mocked(prepareMacUpdatePackage)
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      )
+      .mockRejectedValueOnce(new Error("校验失败"));
+    const controller = createController();
+    updater.emit("update-available", { version: "2.1.0" });
+    updater.downloadUpdate.mockResolvedValue(["/cache/update.zip"]);
+    const previous = controller.downloadUpdate();
+    await vi.waitFor(() =>
+      expect(controller.getState().status).toBe("preparing"),
+    );
+    controller.cancelUpdate();
+    updater.checkForUpdates.mockResolvedValueOnce({
+      isUpdateAvailable: true,
+      updateInfo: { version: "2.2.0" },
+    });
+    await controller.checkForUpdates();
+    await controller.downloadUpdate();
+    finish("/tmp/Stale.app");
+    await previous;
+    updater.emit("update-downloaded", { version: "2.1.0" });
+    expect(controller.getState()).toMatchObject({
+      status: "error",
+      version: "2.2.0",
+      message: "校验失败",
+    });
+    await controller.installUpdate(vi.fn());
+    expect(quit).not.toHaveBeenCalled();
+    expect(prepareAppReplacement).not.toHaveBeenCalled();
+  });
+
   it("requests one quit after saving and waits for final quit before replacing the app", async () => {
     const controller = await readyMacUpdate();
     const save = vi.fn().mockResolvedValue(vi.fn());
