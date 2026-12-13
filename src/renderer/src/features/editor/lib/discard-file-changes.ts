@@ -145,32 +145,31 @@ export async function discardEditorFiles(
     const deletedKeys = new Set(
       deleted.map((file) => gitDocumentKey(toEditorFilePath(root, file))),
     );
+    // 磁盘与暂存区一致时不执行 checkout。只允许单文件入口将已打开的草稿恢复为磁盘内容。
+    const editorOnly =
+      files.length === 1 && result.data.unchanged?.includes(files[0]);
+    const openKeys = new Set(
+      useEditorStore
+        .getState()
+        .panelGroups.flatMap((group) =>
+          group.tabs.flatMap((tab) =>
+            tab.filePath ? [gitDocumentKey(tab.filePath)] : [],
+          ),
+        ),
+    );
     let failedReads = 0;
-    for (const file of [...restored, ...deleted]) {
+    for (const file of editorOnly ? files : [...restored, ...deleted]) {
       const path = toEditorFilePath(root, file);
       const key = gitDocumentKey(path);
       const aliases = paths.get(key);
       if (!aliases) continue;
-      for (const alias of aliases) {
-        discarded.add(alias);
-        editorCache.delete(alias);
+      if (!editorOnly) {
+        for (const alias of aliases) {
+          discarded.add(alias);
+          editorCache.delete(alias);
+        }
       }
-      if (!isCurrent() || isImageFile(path)) continue;
-      const matching = () =>
-        useEditorStore
-          .getState()
-          .panelGroups.flatMap((group) =>
-            group.tabs
-              .filter(
-                (tab) =>
-                  tab.filePath &&
-                  !tab.pendingFilePath &&
-                  gitDocumentKey(tab.filePath) === key,
-              )
-              .map((tab) => ({ groupId: group.id, tab })),
-          );
-      if (!matching().length) continue;
-
+      if (!isCurrent() || isImageFile(path) || !openKeys.has(key)) continue;
       let content: string | null = null;
       if (!deletedKeys.has(key)) {
         try {
@@ -181,9 +180,26 @@ export async function discardEditorFiles(
         }
       }
       if (!isCurrent() || [...aliases].some(hasNewerEdit)) continue;
+      const matching = useEditorStore
+        .getState()
+        .panelGroups.flatMap((group) =>
+          group.tabs
+            .filter(
+              (tab) =>
+                tab.filePath &&
+                !tab.pendingFilePath &&
+                gitDocumentKey(tab.filePath) === key,
+            )
+            .map((tab) => ({ groupId: group.id, tab })),
+        );
+      if (editorOnly) {
+        if (!matching.some(({ tab }) => tab.isDirty || tab.content !== content))
+          continue;
+        for (const alias of aliases) discarded.add(alias);
+      }
       const latest = useEditorStore.getState();
       richDocumentSessionManager.discardPendingChange(path);
-      for (const { groupId, tab } of matching()) {
+      for (const { groupId, tab } of matching) {
         if (!tab.filePath) continue;
         if (content === null) latest.resetTab(groupId, tab.id);
         else {
@@ -193,6 +209,8 @@ export async function discardEditorFiles(
       }
       if (content !== null)
         useTreeStore.getState().updateNodeContent(path, content);
+      if (editorOnly)
+        return { code: CodeResult.Success, message: "已放弃未保存的编辑" };
     }
     return failedReads
       ? {

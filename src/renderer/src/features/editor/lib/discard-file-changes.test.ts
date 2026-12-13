@@ -216,7 +216,18 @@ describe("discardFileChanges", () => {
       discardWorkingTreeFiles: vi.fn(discardEditorFiles),
     } as unknown as Parameters<typeof discardFileChanges>[2];
 
+    editorSaveCoordinator.schedule("/notes/auth.md", "");
+    discard.mockResolvedValueOnce({
+      code: CodeResult.Fail,
+      data: {
+        unchanged: ["auth.md"],
+        restored: [],
+        deleted: [],
+        failed: ["auth.md"],
+      },
+    });
     const result = await discardFileChanges("/notes", "auth.md", electron);
+    expect(editorSaveCoordinator.hasPending("/notes/auth.md")).toBe(false);
 
     expect(result).toEqual({ success: true });
     expect(electron.discardWorkingTreeFiles).toHaveBeenCalledWith("/notes", [
@@ -280,6 +291,15 @@ describe("discardFileChanges", () => {
       discardWorkingTreeFiles: vi.fn(discardEditorFiles),
     } as unknown as Parameters<typeof discardFileChanges>[2];
 
+    discard.mockResolvedValueOnce({
+      code: CodeResult.Fail,
+      data: {
+        unchanged: ["aaa.md"],
+        restored: [],
+        deleted: [],
+        failed: ["aaa.md"],
+      },
+    });
     const result = await discardFileChanges(
       "/notes",
       "/notes/aaa.md",
@@ -480,6 +500,40 @@ describe("discardFileChanges", () => {
     } finally {
       unregister();
     }
+  });
+
+  it("preserves a draft and its pending write when a clean file cannot be read", async () => {
+    const path = "/notes/clean.md";
+    useEditorStore.setState({
+      panelGroups: [
+        {
+          id: "group",
+          activeTabId: "tab",
+          direction: "horizontal",
+          tabs: [createEditorTab("tab", path, "draft")],
+        },
+      ],
+    });
+    editorSaveCoordinator.schedule(path, "draft");
+    discard.mockResolvedValueOnce({
+      code: CodeResult.Fail,
+      data: {
+        unchanged: ["clean.md"],
+        restored: [],
+        deleted: [],
+        failed: ["clean.md"],
+      },
+    });
+    Object.defineProperty(window, "electronAPI", {
+      configurable: true,
+      value: { readFile: vi.fn().mockRejectedValue(new Error("cannot read")) },
+    });
+    const result = await discardEditorFiles("/notes", ["clean.md"]);
+    expect(result.code).toBe(CodeResult.Fail);
+    expect(editorSaveCoordinator.getPendingContent(path)).toBe("draft");
+    expect(useEditorStore.getState().panelGroups[0].tabs[0].content).toBe(
+      "draft",
+    );
   });
 
   it("keeps a tracked document when rereading the restored version fails", async () => {

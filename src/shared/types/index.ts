@@ -73,6 +73,8 @@ export interface GitStatus {
 }
 
 export interface GitDiscardResult {
+  /** 这些请求未修改磁盘。若有对应的编辑器草稿，可只重读当前磁盘版本。 */
+  unchanged?: string[];
   restored: string[];
   deleted: string[];
   failed: string[];

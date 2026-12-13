@@ -862,9 +862,14 @@ export async function discardWorkingTreeFiles(
     for (const file of paths) {
       const change = changes.get(file);
       if (change !== "?") {
-        if (!change || change === " " || change === "!" || change === "U")
+        if (!change || change === " ") {
+          (result.unchanged ??= []).push(file);
           result.failed.push(file);
-        else tracked.push(file);
+        } else if (change === "!" || change === "U") {
+          result.failed.push(file);
+        } else {
+          tracked.push(file);
+        }
         continue;
       }
       try {

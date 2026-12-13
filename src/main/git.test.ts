@@ -274,7 +274,7 @@ describe("git working tree operations", () => {
     const result = await discardWorkingTreeFiles("/notes", files);
     expect(result).toMatchObject({
       code: CodeResult.Fail,
-      data: { failed: files },
+      data: { failed: files, unchanged: files },
     });
     expect(gitMocks.checkout).not.toHaveBeenCalled();
   });
