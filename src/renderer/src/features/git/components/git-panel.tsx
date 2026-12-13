@@ -244,6 +244,7 @@ function CreateBranchDialog({
               ref={inputRef}
               id="gitNewBranchName"
               type="text"
+              readOnly={loading}
               value={branchName}
               onChange={(event) => onBranchNameChange(event.target.value)}
               onKeyDown={(event) => {
@@ -252,7 +253,7 @@ function CreateBranchDialog({
                 if (event.key !== "Enter") return;
 
                 event.preventDefault();
-                onConfirm();
+                if (!event.repeat && !loading) onConfirm();
               }}
               placeholder="输入分支名称"
               className="git-dialog-field h-10 w-full rounded-md px-3 text-sm outline-none"
@@ -680,7 +681,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
   );
 
   const handleCreateBranch = useCallback(async () => {
-    if (!newBranchName.trim()) return;
+    if (loading || !newBranchName.trim()) return;
     const dir = getCurrentDir();
     if (!dir) return;
 
@@ -706,6 +707,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
     getCurrentDir,
     createBranch,
     loadGitInfo,
+    loading,
     newBranchName,
     refreshCurrentWorkspace,
     saveWorkingTree,
@@ -723,6 +725,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
   const handleRenameBranch = useCallback(async () => {
     const nextBranchName = branchNameDraft.trim();
     if (
+      loading ||
       !renamingBranchName ||
       !nextBranchName ||
       nextBranchName === renamingBranchName
@@ -760,6 +763,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
     }
   }, [
     branchNameDraft,
+    loading,
     renamingBranchName,
     getCurrentDir,
     renameBranch,
@@ -2154,6 +2158,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
                           <input
                             type="text"
                             value={branchNameDraft}
+                            readOnly={loading}
                             onChange={(event) =>
                               setBranchNameDraft(event.target.value)
                             }
@@ -2163,7 +2168,9 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
 
                               if (event.key === "Enter") {
                                 event.preventDefault();
-                                void handleRenameBranch();
+                                // 按住回车只提交一次，等待期间保留输入焦点。
+                                if (!event.repeat && !loading)
+                                  void handleRenameBranch();
                               } else if (event.key === "Escape") {
                                 setRenamingBranchName("");
                                 setBranchNameDraft("");

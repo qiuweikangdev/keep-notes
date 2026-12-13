@@ -766,6 +766,8 @@ describe("GitPanel", () => {
 
     expect(electronMocks.createBranch).not.toHaveBeenCalled();
     expect(branchInput).toHaveValue("功能");
+    fireEvent.keyDown(branchInput, { key: "Enter", repeat: true });
+    expect(electronMocks.flushGitWorkingTree).not.toHaveBeenCalled();
 
     fireEvent.keyDown(branchInput, {
       key: "Enter",
@@ -773,9 +775,11 @@ describe("GitPanel", () => {
       keyCode: 13,
       isComposing: false,
     });
+    fireEvent.keyDown(branchInput, { key: "Enter" });
 
     await waitFor(() => {
       expect(electronMocks.createBranch).toHaveBeenCalledWith("/notes", "功能");
+      expect(electronMocks.createBranch).toHaveBeenCalledOnce();
       expect(electronMocks.refreshCurrentWorkspace).toHaveBeenCalledWith(
         "/notes",
       );
@@ -896,6 +900,8 @@ describe("GitPanel", () => {
     });
     expect(electronMocks.renameBranch).not.toHaveBeenCalled();
 
+    fireEvent.keyDown(renameInput, { key: "Enter", repeat: true });
+    expect(electronMocks.renameBranch).not.toHaveBeenCalled();
     fireEvent.keyDown(renameInput, {
       key: "Enter",
       code: "Enter",
@@ -903,7 +909,9 @@ describe("GitPanel", () => {
       isComposing: false,
     });
 
+    fireEvent.keyDown(renameInput, { key: "Enter" });
     await waitFor(() => {
+      expect(electronMocks.renameBranch).toHaveBeenCalledOnce();
       expect(electronMocks.renameBranch).toHaveBeenCalledWith(
         "/notes",
         "feature/旧名称",
