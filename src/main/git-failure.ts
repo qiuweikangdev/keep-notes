@@ -81,7 +81,7 @@ export function gitFailure(
   const match = failures.find(([pattern]) => pattern.test(text));
   const errorKind = match?.[1] ?? "other";
   const unknown =
-    (operation === "推送" || operation === "上传") &&
+    operation === "推送" &&
     (errorKind === "timeout" || errorKind === "interrupted");
   const message = match?.[2] ?? "请检查仓库状态和 Git 配置后重试。";
   return {

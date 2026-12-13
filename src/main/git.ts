@@ -975,8 +975,10 @@ export async function download(
 export async function upload(
   gitConfig: GitConfig,
 ): Promise<GitOperationResponse> {
-  const git = getGitInstance(gitConfig.localPath, { remote: true });
+  // 只有进入推送后连接中断，才需要提示用户确认远端是否已收到提交。
+  let phase: "上传" | "拉取" | "暂存" | "提交" | "推送" = "上传";
   try {
+    const git = getGitInstance(gitConfig.localPath, { remote: true });
     const isRepo = await git.checkIsRepo();
     const commitMessage = dayjs().format("YYYY-MM-DD HH:mm:ss");
 
@@ -996,11 +998,16 @@ export async function upload(
     }
 
     // Git 的拉取、暂存、提交和推送彼此依赖，并发执行会产生索引锁竞争或推送到旧提交。
+    phase = "拉取";
     await git.pull();
+    phase = "上传";
     await git.addConfig("user.name", gitConfig.username);
     await git.addConfig("user.email", gitConfig.email);
+    phase = "暂存";
     await git.add(".");
+    phase = "提交";
     await git.commit(commitMessage);
+    phase = "推送";
     await pushHead(gitConfig.localPath);
 
     return {
@@ -1008,6 +1015,12 @@ export async function upload(
       message: "上传成功！",
     };
   } catch (e: unknown) {
-    return gitFailure(e, "上传");
+    const failure = gitFailure(e, phase);
+    if (phase !== "推送") return failure;
+    return {
+      ...failure,
+      committed: true,
+      message: "提交成功，" + failure.message,
+    };
   }
 }

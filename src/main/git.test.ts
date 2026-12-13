@@ -13,6 +13,7 @@ import {
   getFileHeadContent,
   push,
   renameBranch,
+  upload,
 } from "./git";
 
 const gitMocks = vi.hoisted(() => ({
@@ -37,6 +38,62 @@ afterEach(() => {
 vi.mock("simple-git", () => ({
   simpleGit: gitMocks.simpleGit,
 }));
+
+describe("legacy Git upload failures", () => {
+  const config = { localPath: "/notes", repoUrl: "", email: "", username: "" };
+  const pull = vi.fn();
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    gitMocks.simpleGit.mockReturnValue({
+      env: gitMocks.env,
+      checkIsRepo: vi.fn().mockResolvedValue(true),
+      status: vi.fn().mockResolvedValue({ files: [{ path: "note.md" }] }),
+      pull,
+      addConfig: vi.fn(),
+      add: gitMocks.add,
+      commit: gitMocks.commit,
+      raw: gitMocks.raw,
+    });
+  });
+
+  it.each([
+    ["上传", gitMocks.simpleGit],
+    ["拉取", pull],
+    ["暂存", gitMocks.add],
+  ] as const)(
+    "does not imply a push started after a timeout during %s",
+    async (phase, operation) => {
+      operation.mockImplementationOnce(() => {
+        throw new Error("block timeout reached");
+      });
+      const result = await upload(config);
+      expect(result).toMatchObject({
+        code: CodeResult.Fail,
+        errorKind: "timeout",
+        message: expect.stringContaining(phase + "失败"),
+      });
+      expect(result.resultUnknown).toBeUndefined();
+      expect(result.committed).toBeUndefined();
+      expect(gitMocks.commit).not.toHaveBeenCalled();
+      expect(gitMocks.raw).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reports the local commit and unknown remote result after a push timeout", async () => {
+    gitMocks.raw.mockRejectedValueOnce(new Error("block timeout reached"));
+    const result = await upload(config);
+    expect(result).toMatchObject({
+      code: CodeResult.Fail,
+      errorKind: "timeout",
+      committed: true,
+      resultUnknown: true,
+      message: expect.stringContaining("推送结果尚未确认"),
+    });
+    expect(gitMocks.commit).toHaveBeenCalledOnce();
+    expect(gitMocks.raw).toHaveBeenCalledWith(["push", "origin", "HEAD"]);
+  });
+});
 
 describe("git branch operations", () => {
   beforeEach(() => {
