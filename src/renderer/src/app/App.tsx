@@ -23,6 +23,7 @@ import { editorFindController } from "@/features/editor/lib/editor-find-controll
 import { editorSaveCoordinator } from "@/features/editor/lib/editor-runtime";
 import { requestEditorViewportPreservation } from "@/features/editor/lib/editor-viewport";
 import { getEditorDocumentPath } from "@/features/editor/lib/editor-document-path";
+import { isGitDialogOpen } from "@/features/git/lib/git-dialog";
 import type {
   QuickEditorWindowContent,
   ReminderEditorRequest,
@@ -282,14 +283,14 @@ function MainApplication() {
         e.key.toLowerCase() === "f"
       ) {
         e.preventDefault();
-        openActiveEditorFind();
+        if (!isGitDialogOpen()) openActiveEditorFind();
         return;
       }
 
       const keyString = eventToKeyString(e);
       if (keyString && searchKeyStrings.has(keyString)) {
         e.preventDefault();
-        setIsSearchOpen(true);
+        if (!isGitDialogOpen()) setIsSearchOpen(true);
       }
     },
     [openActiveEditorFind, searchKeyStrings, isSettingsOpen],
@@ -480,7 +481,9 @@ function MainApplication() {
 
   // 监听来自菜单的搜索事件
   useEffect(() => {
-    const handleOpenSearch = () => setIsSearchOpen(true);
+    const handleOpenSearch = () => {
+      if (!isGitDialogOpen()) setIsSearchOpen(true);
+    };
     window.addEventListener("open-search", handleOpenSearch);
     return () => {
       window.removeEventListener("open-search", handleOpenSearch);

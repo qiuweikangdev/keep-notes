@@ -88,6 +88,32 @@ describe("useKeyboardShortcuts save action", () => {
     vi.clearAllMocks();
   });
 
+  it("ignores editor shortcuts and menu actions until the Git dialog closes", async () => {
+    setActiveEditorTab("/notes/close-shortcut.md", "# Latest");
+    const { rerender } = render(
+      <>
+        <KeyboardShortcutsHarness />
+        <div data-git-dialog="main" role="dialog">
+          <textarea aria-label="提交信息" />
+        </div>
+      </>,
+    );
+    fireEvent.keyDown(document.querySelector("textarea")!, {
+      key: "w",
+      ctrlKey: true,
+    });
+    fireEvent.keyDown(window, { key: "s", metaKey: true });
+    menuActionListener?.("saveAs");
+    menuActionListener?.("closeTab");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(saveAs).not.toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(useEditorStore.getState().panelGroups[0].tabs).toHaveLength(1);
+    rerender(<KeyboardShortcutsHarness />);
+    fireEvent.keyDown(window, { key: "s", metaKey: true });
+    await waitFor(() => expect(writeFile).toHaveBeenCalledOnce());
+  });
+
   it("saves an existing active editor file without opening the save dialog", async () => {
     setActiveEditorTab("/notes/existing.md", "# Existing");
     render(<KeyboardShortcutsHarness />);

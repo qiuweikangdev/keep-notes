@@ -1051,6 +1051,33 @@ describe("App shortcuts", () => {
     );
   });
 
+  it("keeps editor and global search behind an open Git dialog inactive", () => {
+    const openEditorFind = vi.spyOn(editorFindController, "open");
+    try {
+      render(
+        <>
+          <App />
+          <div role="dialog" data-git-dialog="main">
+            <textarea aria-label="提交信息" />
+          </div>
+        </>,
+      );
+      const input = screen.getByLabelText("提交信息");
+      input.focus();
+      fireEvent.keyDown(input, { key: "f", metaKey: true });
+      act(() => {
+        window.dispatchEvent(new Event("open-search"));
+      });
+      expect(openEditorFind).not.toHaveBeenCalled();
+      expect(
+        screen.queryByRole("dialog", { name: "Global search" }),
+      ).toBeNull();
+      expect(input).toHaveFocus();
+    } finally {
+      openEditorFind.mockRestore();
+    }
+  });
+
   it("opens file search for the active editor when pressing Cmd+F", () => {
     const openEditorFind = vi.spyOn(editorFindController, "open");
     render(<App />);

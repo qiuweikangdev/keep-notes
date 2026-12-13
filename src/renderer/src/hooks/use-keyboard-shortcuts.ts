@@ -17,6 +17,19 @@ import {
 } from "@/features/editor/lib/editor-runtime";
 import { getEditorDocumentPath } from "@/features/editor/lib/editor-document-path";
 import { closeEditorTab } from "@/features/editor/lib/editor-tab-closing";
+import { isGitDialogOpen } from "@/features/git/lib/git-dialog";
+
+function blocksWorkspaceAction(action: string) {
+  // Git 弹窗内保留主题、独立窗口及设置入口，避免操作被遮挡的文档。
+  return (
+    ![
+      "toggleTheme",
+      "openReminderWindow",
+      "openQuickEditorWindow",
+      "openSettings",
+    ].includes(action) && isGitDialogOpen()
+  );
+}
 
 /**
  * 将 KeyboardEvent 转换为内部快捷键字符串
@@ -205,6 +218,10 @@ export function useKeyboardShortcuts() {
 
       const action = shortcutMap.get(keyString);
       if (!action) return;
+      if (blocksWorkspaceAction(action)) {
+        if (action === "closeTab") e.preventDefault();
+        return;
+      }
 
       // 执行对应的快捷键动作
       switch (action) {
@@ -296,6 +313,7 @@ export function useKeyboardShortcuts() {
     if (!window.electronAPI?.onMenuAction) return;
 
     const unsubscribe = window.electronAPI.onMenuAction((action) => {
+      if (blocksWorkspaceAction(action)) return;
       switch (action) {
         case "newFile":
           if (treeRoot) {
