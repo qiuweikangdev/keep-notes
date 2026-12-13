@@ -13,6 +13,7 @@ export async function prepareUpdateWindows(): Promise<() => void> {
   const quick = getQuickEditorWindowsForUpdate();
   const windows = new Set([...main, ...quick]);
   const guard = guardUpdateWindows([...windows]);
+  let verificationTimeout: ReturnType<typeof setTimeout> | undefined;
   try {
     const checkQuickEditors = await prepareQuickEditorsForUpdate(quick);
     for (const win of main) {
@@ -28,13 +29,20 @@ export async function prepareUpdateWindows(): Promise<() => void> {
     }
 
     guard.lockInput();
-    const ready = await Promise.all(
-      main.map((win) =>
-        win.webContents.executeJavaScript("window.__isEditorUpdateReady?.()"),
-      ),
+    // 只限制锁定输入后的只读复核。另存为可以持续等待用户选择，复核超时则恢复所有窗口。
+    const checks: Promise<unknown>[] = main.map((win) =>
+      win.webContents.executeJavaScript("window.__isEditorUpdateReady?.()"),
     );
-    if (ready.some((value) => value !== true) || !(await checkQuickEditors()))
-      throw new Error(changedMessage);
+    const ready = await Promise.race([
+      Promise.all([...checks, checkQuickEditors()]),
+      new Promise<never>((_, reject) => {
+        verificationTimeout = setTimeout(
+          () => reject(new Error("检查文档保存状态超时，请重试安装。")),
+          15_000,
+        );
+      }),
+    ]);
+    if (ready.some((value) => value !== true)) throw new Error(changedMessage);
     // 对话框期间可能新开窗口，不能沿用之前检查的名单退出。
     const current = [
       ...getMainWindowsForUpdate(),
@@ -50,5 +58,7 @@ export async function prepareUpdateWindows(): Promise<() => void> {
   } catch (error) {
     guard.release();
     throw error;
+  } finally {
+    clearTimeout(verificationTimeout);
   }
 }

@@ -74,6 +74,29 @@ describe("update window preparation", () => {
     );
     expect(main.setEnabled).not.toHaveBeenCalled();
   });
+  it("restores input if an editor stops answering after windows were locked", async () => {
+    vi.useFakeTimers();
+    try {
+      checkQuick.mockReturnValueOnce(new Promise(() => {}));
+      let failure: unknown;
+      const attempt = prepareUpdateWindows().catch((error) => {
+        failure = error;
+      });
+      await vi.advanceTimersByTimeAsync(15000);
+      expect(main.setEnabled).toHaveBeenCalledWith(false);
+      expect(main.setEnabled).toHaveBeenLastCalledWith(true);
+      expect(failure).toEqual(
+        expect.objectContaining({ message: expect.stringContaining("超时") }),
+      );
+      expect(handleUpdateWindowClose(quick, { preventDefault: vi.fn() })).toBe(
+        false,
+      );
+      await attempt;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("restores input if an edit or a new window appeared during the save dialogs", async () => {
     checkQuick.mockResolvedValueOnce(false);
     await expect(prepareUpdateWindows()).rejects.toThrow();
