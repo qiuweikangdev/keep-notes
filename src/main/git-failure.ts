@@ -15,11 +15,6 @@ type Operation =
 
 const failures: [RegExp, GitErrorKind, string][] = [
   [
-    /index\.lock|another git process|cannot lock ref.*file exists/i,
-    "locked",
-    "仓库正在被其他 Git 操作占用，请稍后重试。",
-  ],
-  [
     /could not resolve proxy|proxy authentication|proxy connect|407 proxy/i,
     "proxy",
     "无法连接代理或代理认证失败，请检查 Git 代理设置。",
@@ -30,9 +25,20 @@ const failures: [RegExp, GitErrorKind, string][] = [
     "SSH 验证失败，请检查主机信任、密钥和 SSH 代理。",
   ],
   [
-    /terminal prompts disabled|could not read (username|password)|authentication failed|access denied|permission denied|error: 40[13]/i,
+    /terminal prompts disabled|could not read (username|password)|authentication failed|(?:remote:|http basic:).*(?:access denied|permission denied|permission to .+ denied)|error: 40[13]/i,
     "credentials",
     "远程认证失败，请检查 Git 凭据和仓库访问权限。",
+  ],
+  // 远端认证和 SSH 已在上面识别。包括 index.lock 在内的本地文件可能因权限不足而无法写入。
+  [
+    /access (?:is )?denied|permission denied|operation not permitted|\b(?:EACCES|EPERM)\b/i,
+    "other",
+    "请检查本地仓库和文件的读写权限。",
+  ],
+  [
+    /index\.lock|another git process|cannot lock ref.*file exists/i,
+    "locked",
+    "仓库正在被其他 Git 操作占用，请稍后重试。",
   ],
   [
     /hook (declined|failed)|pre-(commit|push|receive)|commit-msg|husky.*failed/i,
