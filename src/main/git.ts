@@ -226,11 +226,17 @@ export async function detectGitRepo(
   try {
     const git = getGitInstance(dirPath);
     const isRepo = await git.checkIsRepo();
+    // 通常工作区本身就是仓库根目录。仅缺少根标记时再向 Git 确认相对前缀。
+    const isSubdirectory =
+      isRepo &&
+      !(await fs.stat(path.join(dirPath, ".git")).catch(() => null)) &&
+      !!(await git.revparse(["--show-prefix"]));
     return {
       code: CodeResult.Success,
       data: {
         isGitRepo: isRepo,
         currentPath: dirPath,
+        isSubdirectory,
       },
     };
   } catch (e: any) {
@@ -868,8 +874,9 @@ export async function discardWorkingTreeFiles(
     if (!paths.length)
       return { code: CodeResult.Fail, message: "请选择要放弃的文件" };
     const git = getGitInstance(dirPath);
-    const error = await validateWorkingTreePaths(git, paths);
-    if (error) return { code: CodeResult.Fail, message: error };
+    const validationError = await validateWorkingTreePaths(git, paths);
+    if (validationError)
+      return { code: CodeResult.Fail, message: validationError };
     const status = await git.status();
     // 精确匹配工作区列，避免过时的文件路径已变成目录时递归恢复其全部子项。
     const changes = new Map(

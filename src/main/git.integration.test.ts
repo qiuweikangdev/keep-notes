@@ -5,7 +5,14 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
 import { CodeResult } from "../shared/types";
-import { commit, getCommitFileContent, getFileHeadContent, push } from "./git";
+import {
+  commit,
+  detectGitRepo,
+  discardWorkingTreeFiles,
+  getCommitFileContent,
+  getFileHeadContent,
+  push,
+} from "./git";
 
 const execute = promisify(execFile);
 
@@ -19,6 +26,33 @@ function isolateGitEnvironment(root: string) {
   vi.stubEnv("XDG_CONFIG_HOME", root);
   vi.stubEnv("GIT_ALLOW_PROTOCOL", "file");
 }
+
+it("identifies nested workspaces before repository-relative paths can target another file", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "keep-notes-nested-"));
+  try {
+    isolateGitEnvironment(root);
+    await execute("git", ["init", "--initial-branch=main"], { cwd: root });
+    const nested = path.join(root, "nested");
+    await fs.mkdir(nested);
+    for (const dir of [root, nested])
+      await fs.writeFile(
+        path.join(dir, "same.md"),
+        dir === root ? "root" : "nested",
+      );
+    expect((await detectGitRepo(root)).data?.isSubdirectory).toBe(false);
+    expect((await detectGitRepo(nested)).data?.isSubdirectory).toBe(true);
+    expect((await discardWorkingTreeFiles(nested, ["same.md"])).code).toBe(
+      CodeResult.Fail,
+    );
+    expect(await fs.readFile(path.join(nested, "same.md"), "utf8")).toBe(
+      "nested",
+    );
+    expect(await fs.readFile(path.join(root, "same.md"), "utf8")).toBe("root");
+  } finally {
+    vi.unstubAllEnvs();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
 
 it("preserves binary image bytes across HEAD, INDEX, additions, deletions and history renames", async () => {
   const root = await fs.mkdtemp(

@@ -392,6 +392,26 @@ describe("GitPanel", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("keeps push and history available without using root paths in a nested folder", async () => {
+    electronMocks.detectGitRepo.mockResolvedValueOnce({
+      code: CodeResult.Success,
+      data: { isGitRepo: true, isSubdirectory: true },
+    });
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    await screen.findByText(/当前工作区是仓库子目录/);
+    expect(screen.queryByText("changed.md")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "推送" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "提交" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "查看 Git 历史" }));
+    fireEvent.click(await screen.findByText("feat: add git history"));
+    await screen.findByText(
+      "src/renderer/src/features/git/components/git-panel.tsx",
+    );
+    expect(
+      screen.queryByRole("button", { name: "打开 changed.md" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("retains changes if branch enumeration fails", async () => {
     electronMocks.getBranches.mockRejectedValueOnce(new Error("unavailable"));
     render(<GitPanel isOpen onClose={vi.fn()} />);

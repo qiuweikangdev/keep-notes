@@ -81,7 +81,9 @@ export function useEditorTabActions({
     void detectGitRepo(repositoryRoot).then((result) => {
       if (active) {
         setIsGitRepo(
-          result.code === CodeResult.Success && result.data?.isGitRepo === true,
+          result.code === CodeResult.Success &&
+            result.data?.isGitRepo === true &&
+            !result.data.isSubdirectory,
         );
       }
     });

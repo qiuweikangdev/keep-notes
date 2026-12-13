@@ -168,6 +168,7 @@ export interface GitCommitDetail {
 export interface GitDetectResult {
   isGitRepo: boolean;
   currentPath: string;
+  isSubdirectory?: boolean;
 }
 
 export interface TreeRoot {

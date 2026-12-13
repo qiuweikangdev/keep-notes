@@ -346,6 +346,7 @@ function GitWorkspacePanel({
   const setExpandedKeys = useTreeStore((state) => state.setExpandedKeys);
 
   const [isGitRepo, setIsGitRepo] = useState<boolean | null>(null);
+  const [isSubdirectory, setIsSubdirectory] = useState(false);
   const [currentBranch, setCurrentBranch] = useState("");
   const [branches, setBranches] = useState<GitBranch[]>([]);
   // 提交信息不参与按钮校验。输入时只更新草稿，避免逐字重绘整棵变更树。
@@ -480,6 +481,7 @@ function GitWorkspacePanel({
         return;
       }
       setDetectionFailed(false);
+      setIsSubdirectory(!!detection.data.isSubdirectory);
       setIsGitRepo(detection.data.isGitRepo);
       if (!detection.data.isGitRepo) return;
       // 枚举分支与文件状态相互独立，前者失败时仍可查看文件。
@@ -1089,7 +1091,10 @@ function GitWorkspacePanel({
     addedCount,
     deletedCount,
     getFileTree,
-  } = useMemo(() => buildGitStatusView(gitStatus), [gitStatus]);
+  } = useMemo(
+    () => buildGitStatusView(isSubdirectory ? null : gitStatus),
+    [gitStatus, isSubdirectory],
+  );
   const isInitialGitInfoLoading =
     (isGitInfoLoading || statusRefreshing || isGitRepo === null) &&
     gitStatus === null;
@@ -1801,7 +1806,7 @@ function GitWorkspacePanel({
                               <GitCompare className="h-3.5 w-3.5" />
                             </button>
                           </GitPanelTooltip>
-                          {file.status !== "D" ? (
+                          {!isSubdirectory && file.status !== "D" ? (
                             <GitPanelTooltip label="打开文件" side="bottom">
                               <button
                                 type="button"
@@ -2475,7 +2480,11 @@ function GitWorkspacePanel({
             >
               <div className="text-center">
                 <GitCommit className="h-8 w-8 mx-auto mb-2 opacity-50" />
-                <p className="text-sm">无更改</p>
+                <p className="text-sm">
+                  {isSubdirectory
+                    ? "当前工作区是仓库子目录，请打开仓库根目录查看和操作文件更改。"
+                    : "无更改"}
+                </p>
               </div>
             </div>
           )}
