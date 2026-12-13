@@ -1,5 +1,6 @@
 import { simpleGit, SimpleGit, StatusResult, BranchSummary } from "simple-git";
 import dayjs from "dayjs";
+import { gitFailure } from "./git-failure";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { getImageMimeType, MAX_IMAGE_BYTES } from "../shared/image-file";
@@ -10,6 +11,7 @@ import type {
   GitStatus,
   GitBranch,
   GitCommitOptions,
+  GitOperationResponse,
   GitDetectResult,
   GitCommitChangedFile,
   GitCommitDetail,
@@ -122,22 +124,6 @@ async function measureGitOperation<T>(
 
 const getGitErrorMessage = (e: unknown) =>
   e instanceof Error ? e.toString() : String(e);
-
-const getRemoteGitErrorMessage = (e: unknown) => {
-  const message = getGitErrorMessage(e);
-  const normalizedMessage = message.toLowerCase();
-  if (normalizedMessage.includes("block timeout reached")) {
-    return "GitHub 远程操作超时，请检查网络、代理或 GitHub 凭据后重试";
-  }
-  if (
-    normalizedMessage.includes("terminal prompts disabled") ||
-    normalizedMessage.includes("could not read username") ||
-    normalizedMessage.includes("authentication failed")
-  ) {
-    return "GitHub 凭据不可用，请检查 Git 凭据配置后重试";
-  }
-  return message;
-};
 
 const toCommitFileStatus = (statusCode: string): GitCommitFileStatus => {
   const status = statusCode.charAt(0);
@@ -402,7 +388,7 @@ export async function getStatus(
 export async function addFiles(
   dirPath: string,
   files: string[],
-): Promise<ApiResponse> {
+): Promise<GitOperationResponse> {
   try {
     const git = getGitInstance(dirPath);
     if (files.length === 0) {
@@ -414,11 +400,8 @@ export async function addFiles(
       code: CodeResult.Success,
       message: "文件已添加到暂存区",
     };
-  } catch (e: any) {
-    return {
-      code: CodeResult.Fail,
-      message: e.toString(),
-    };
+  } catch (e: unknown) {
+    return gitFailure(e, "暂存");
   }
 }
 
@@ -426,7 +409,7 @@ export async function addFiles(
 export async function unstageFiles(
   dirPath: string,
   files: string[],
-): Promise<ApiResponse> {
+): Promise<GitOperationResponse> {
   try {
     const git = getGitInstance(dirPath);
     await git.reset(["HEAD", ...files]);
@@ -434,11 +417,8 @@ export async function unstageFiles(
       code: CodeResult.Success,
       message: "已取消暂存",
     };
-  } catch (e: any) {
-    return {
-      code: CodeResult.Fail,
-      message: e.toString(),
-    };
+  } catch (e: unknown) {
+    return gitFailure(e, "取消暂存");
   }
 }
 
@@ -446,7 +426,7 @@ export async function unstageFiles(
 export async function commit(
   dirPath: string,
   options: GitCommitOptions,
-): Promise<ApiResponse> {
+): Promise<GitOperationResponse> {
   let committed = false;
   try {
     const git = getGitInstance(dirPath);
@@ -482,17 +462,20 @@ export async function commit(
       message: options.push ? "提交并推送成功" : "提交成功",
     };
   } catch (e: unknown) {
-    return {
-      code: CodeResult.Fail,
-      message: committed
-        ? `提交成功，但推送失败：${getRemoteGitErrorMessage(e)}`
-        : getGitErrorMessage(e),
-    };
+    if (committed) {
+      const failure = gitFailure(e, "推送");
+      return {
+        ...failure,
+        committed: true,
+        message: "提交成功，" + failure.message,
+      };
+    }
+    return gitFailure(e, "提交");
   }
 }
 
 // 推送到远程
-export async function push(dirPath: string): Promise<ApiResponse> {
+export async function push(dirPath: string): Promise<GitOperationResponse> {
   try {
     const git = getGitInstance(dirPath, { remote: true });
     // 直接推送当前 HEAD，与用户在终端验证过的快速路径一致。
@@ -504,15 +487,12 @@ export async function push(dirPath: string): Promise<ApiResponse> {
       message: "推送成功",
     };
   } catch (e: unknown) {
-    return {
-      code: CodeResult.Fail,
-      message: getRemoteGitErrorMessage(e),
-    };
+    return gitFailure(e, "推送");
   }
 }
 
 // 从远程拉取
-export async function pull(dirPath: string): Promise<ApiResponse> {
+export async function pull(dirPath: string): Promise<GitOperationResponse> {
   try {
     const git = getGitInstance(dirPath, { remote: true });
     await git.pull();
@@ -520,11 +500,8 @@ export async function pull(dirPath: string): Promise<ApiResponse> {
       code: CodeResult.Success,
       message: "拉取成功",
     };
-  } catch (e: any) {
-    return {
-      code: CodeResult.Fail,
-      message: getRemoteGitErrorMessage(e),
-    };
+  } catch (e: unknown) {
+    return gitFailure(e, "拉取");
   }
 }
 
@@ -856,7 +833,9 @@ export async function openFile(
 }
 
 // 保留原有的 download 和 upload 函数以保持向后兼容
-export async function download(gitConfig: GitConfig): Promise<ApiResponse> {
+export async function download(
+  gitConfig: GitConfig,
+): Promise<GitOperationResponse> {
   const git = getGitInstance(gitConfig.localPath, { remote: true });
   try {
     const isRepo = await git.checkIsRepo();
@@ -869,15 +848,14 @@ export async function download(gitConfig: GitConfig): Promise<ApiResponse> {
       code: CodeResult.Success,
       message: "下载成功！",
     };
-  } catch (e: any) {
-    return {
-      code: CodeResult.Fail,
-      message: getRemoteGitErrorMessage(e),
-    };
+  } catch (e: unknown) {
+    return gitFailure(e, "下载");
   }
 }
 
-export async function upload(gitConfig: GitConfig): Promise<ApiResponse> {
+export async function upload(
+  gitConfig: GitConfig,
+): Promise<GitOperationResponse> {
   const git = getGitInstance(gitConfig.localPath, { remote: true });
   try {
     const isRepo = await git.checkIsRepo();
@@ -910,10 +888,7 @@ export async function upload(gitConfig: GitConfig): Promise<ApiResponse> {
       code: CodeResult.Success,
       message: "上传成功！",
     };
-  } catch (e: any) {
-    return {
-      code: CodeResult.Fail,
-      message: getRemoteGitErrorMessage(e),
-    };
+  } catch (e: unknown) {
+    return gitFailure(e, "上传");
   }
 }

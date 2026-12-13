@@ -267,7 +267,9 @@ describe("git working tree operations", () => {
     expect(gitMocks.commit).toHaveBeenCalledOnce();
     expect(result).toEqual({
       code: CodeResult.Fail,
-      message: "提交成功，但推送失败：Error: network unavailable",
+      committed: true,
+      errorKind: "network",
+      message: expect.stringContaining("提交成功"),
     });
   });
 
@@ -280,7 +282,29 @@ describe("git working tree operations", () => {
 
     expect(result).toEqual({
       code: CodeResult.Fail,
-      message: "GitHub 远程操作超时，请检查网络、代理或 GitHub 凭据后重试",
+      errorKind: "timeout",
+      resultUnknown: true,
+      message: expect.stringContaining("请先核对远程"),
     });
+  });
+
+  it.each([
+    ["Permission denied (publickey).", "ssh"],
+    ["fatal: Authentication failed", "credentials"],
+    ["fatal: Could not resolve proxy", "proxy"],
+    ["[rejected] main -> main (fetch first)", "rejected"],
+    ["fatal: 'origin' does not appear to be a git repository", "remote"],
+    ["fatal: unable to create .git/index.lock: File exists", "locked"],
+    ["[remote rejected] (pre-receive hook declined)", "hook"],
+    ["fatal: the remote end hung up unexpectedly", "interrupted"],
+    ["unknown transport failure", "other"],
+  ])("classifies %s without exposing remote details", async (reason, kind) => {
+    gitMocks.raw.mockRejectedValueOnce(
+      new Error(reason + " https://private.invalid/notes.git"),
+    );
+    const result = await push("/notes");
+    expect(result).toMatchObject({ code: CodeResult.Fail, errorKind: kind });
+    expect(result.message).not.toContain("private.invalid");
+    expect(result.message).not.toContain("GitHub");
   });
 });

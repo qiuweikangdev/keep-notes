@@ -6,6 +6,7 @@ import type {
   GitStatus,
   GitBranch,
   GitCommitOptions,
+  GitOperationResponse,
   GitDetectResult,
   GitCommitDetail,
   GitCommitFileContent,
@@ -17,11 +18,11 @@ import type {
 
 export const gitApi = {
   // 原有的下载和上传方法
-  download: (gitConfig: GitConfig): Promise<ApiResponse> => {
+  download: (gitConfig: GitConfig): Promise<GitOperationResponse> => {
     return ipcRenderer.invoke(IPC_CHANNELS.GIT.DOWNLOAD, gitConfig);
   },
 
-  upload: (gitConfig: GitConfig): Promise<ApiResponse> => {
+  upload: (gitConfig: GitConfig): Promise<GitOperationResponse> => {
     return ipcRenderer.invoke(IPC_CHANNELS.GIT.UPLOAD, gitConfig);
   },
 
@@ -89,12 +90,18 @@ export const gitApi = {
   },
 
   // 添加文件到暂存区
-  addFiles: (dirPath: string, files: string[]): Promise<ApiResponse> => {
+  addFiles: (
+    dirPath: string,
+    files: string[],
+  ): Promise<GitOperationResponse> => {
     return ipcRenderer.invoke(IPC_CHANNELS.GIT.ADD_FILES, dirPath, files);
   },
 
   // 取消文件暂存
-  unstageFiles: (dirPath: string, files: string[]): Promise<ApiResponse> => {
+  unstageFiles: (
+    dirPath: string,
+    files: string[],
+  ): Promise<GitOperationResponse> => {
     return ipcRenderer.invoke(IPC_CHANNELS.GIT.UNSTAGE_FILES, dirPath, files);
   },
 
@@ -102,17 +109,17 @@ export const gitApi = {
   commit: (
     dirPath: string,
     options: GitCommitOptions,
-  ): Promise<ApiResponse> => {
+  ): Promise<GitOperationResponse> => {
     return ipcRenderer.invoke(IPC_CHANNELS.GIT.COMMIT, dirPath, options);
   },
 
   // 推送到远程
-  push: (dirPath: string): Promise<ApiResponse> => {
+  push: (dirPath: string): Promise<GitOperationResponse> => {
     return ipcRenderer.invoke(IPC_CHANNELS.GIT.PUSH, dirPath);
   },
 
   // 从远程拉取
-  pull: (dirPath: string): Promise<ApiResponse> => {
+  pull: (dirPath: string): Promise<GitOperationResponse> => {
     return ipcRenderer.invoke(IPC_CHANNELS.GIT.PULL, dirPath);
   },
 

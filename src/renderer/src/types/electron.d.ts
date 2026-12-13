@@ -6,6 +6,7 @@ import type {
   GitStatus,
   GitBranch,
   GitCommitOptions,
+  GitOperationResponse,
   GitCommitDetail,
   GitCommitFileContent,
   GitCommitFileStatus,
@@ -231,8 +232,8 @@ export interface ElectronAPI {
 
 export interface GitAPI {
   // 原有的下载和上传方法
-  download: (gitConfig: GitConfig) => Promise<ApiResponse>;
-  upload: (gitConfig: GitConfig) => Promise<ApiResponse>;
+  download: (gitConfig: GitConfig) => Promise<GitOperationResponse>;
+  upload: (gitConfig: GitConfig) => Promise<GitOperationResponse>;
 
   // 新增的 Git 操作方法
   detect: (dirPath: string) => Promise<ApiResponse<GitDetectResult>>;
@@ -247,11 +248,17 @@ export interface GitAPI {
   ) => Promise<ApiResponse>;
   deleteBranch: (dirPath: string, branchName: string) => Promise<ApiResponse>;
   getStatus: (dirPath: string) => Promise<ApiResponse<GitStatus>>;
-  addFiles: (dirPath: string, files: string[]) => Promise<ApiResponse>;
-  unstageFiles: (dirPath: string, files: string[]) => Promise<ApiResponse>;
-  commit: (dirPath: string, options: GitCommitOptions) => Promise<ApiResponse>;
-  push: (dirPath: string) => Promise<ApiResponse>;
-  pull: (dirPath: string) => Promise<ApiResponse>;
+  addFiles: (dirPath: string, files: string[]) => Promise<GitOperationResponse>;
+  unstageFiles: (
+    dirPath: string,
+    files: string[],
+  ) => Promise<GitOperationResponse>;
+  commit: (
+    dirPath: string,
+    options: GitCommitOptions,
+  ) => Promise<GitOperationResponse>;
+  push: (dirPath: string) => Promise<GitOperationResponse>;
+  pull: (dirPath: string) => Promise<GitOperationResponse>;
   getFileDiff: (
     dirPath: string,
     filePath: string,

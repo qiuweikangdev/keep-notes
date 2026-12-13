@@ -87,6 +87,27 @@ export interface GitBranch {
 }
 
 // Git 提交选项
+export type GitErrorKind =
+  | "busy"
+  | "locked"
+  | "credentials"
+  | "ssh"
+  | "proxy"
+  | "network"
+  | "rejected"
+  | "remote"
+  | "hook"
+  | "timeout"
+  | "interrupted"
+  | "other";
+
+export interface GitOperationResponse extends ApiResponse {
+  errorKind?: GitErrorKind;
+  committed?: boolean;
+  /** 连接中断时远端可能已经接收了本次推送。 */
+  resultUnknown?: boolean;
+}
+
 export interface GitCommitOptions {
   message: string;
   files?: string[]; // undefined 包含所有工作区更改，空数组仅提交当前暂存区
