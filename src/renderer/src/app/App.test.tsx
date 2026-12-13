@@ -11,7 +11,11 @@ import { useReminderStore } from "@/store/reminder.store";
 import type { Reminder, ReminderEditorRequest } from "@/types";
 import type { ThemeName } from "@/config/themes";
 import { editorFindController } from "@/features/editor/lib/editor-find-controller";
-import { editorSaveCoordinator } from "@/features/editor/lib/editor-runtime";
+import {
+  editorSaveCoordinator,
+  richDocumentSessionManager,
+} from "@/features/editor/lib/editor-runtime";
+import type { QuickEditorSaveState } from "@shared/types";
 import {
   completeEditorViewportPreservation,
   readEditorViewportPreservation,
@@ -31,6 +35,7 @@ type EditorStoreSnapshot = {
 };
 const appMocks = vi.hoisted(() => ({
   editorFilePath: "/workspace/notes/today.md" as string | null,
+  editorContent: "# Previous draft",
   editorTabExists: true,
   subscribe: vi.fn((_listener: unknown) => () => undefined),
   useTheme: vi.fn(() => ({ toggleTheme: vi.fn() })),
@@ -40,6 +45,7 @@ const appMocks = vi.hoisted(() => ({
   setTabContent: vi.fn(),
   setTabDirty: vi.fn(),
   setTabFilePath: vi.fn(),
+  setFileSaveState: vi.fn(),
   syncFileContent: vi.fn(),
 }));
 
@@ -292,7 +298,7 @@ vi.mock("@/store/editor.store", () => ({
         setTabContent: appMocks.setTabContent,
         setTabDirty: appMocks.setTabDirty,
         setTabFilePath: appMocks.setTabFilePath,
-        setFileSaveState: vi.fn(),
+        setFileSaveState: appMocks.setFileSaveState,
         syncFileContent: appMocks.syncFileContent,
         activeGroupId: "group-1",
         panelGroups: [
@@ -304,7 +310,8 @@ vi.mock("@/store/editor.store", () => ({
                   {
                     id: "tab-1",
                     filePath: appMocks.editorFilePath,
-                    content: "# Previous draft",
+                    content: appMocks.editorContent,
+                    isDirty: true,
                     mode: "rich",
                   },
                 ]
@@ -384,6 +391,8 @@ describe("App shortcuts", () => {
     }
     menuActionHandler = null;
     appMocks.editorFilePath = "/workspace/notes/today.md";
+    appMocks.editorContent = "# Previous draft";
+    appMocks.setFileSaveState.mockClear();
     appMocks.editorTabExists = true;
     appMocks.subscribe.mockClear();
     appMocks.useTheme.mockClear();
@@ -692,6 +701,65 @@ describe("App shortcuts", () => {
       readEditorViewportPreservation("/workspace/notes/today.md"),
     ).not.toBeNull();
     expect(appMocks.setActiveTab).not.toHaveBeenCalled();
+  });
+
+  it("marks a floating update clean only after the matching file and content were saved", () => {
+    let acknowledge!: (state: QuickEditorSaveState) => void;
+    const unsubscribe = vi.fn();
+    window.electronAPI.onQuickEditorSaveState = (listener) => {
+      acknowledge = listener;
+      return unsubscribe;
+    };
+    const view = render(<App />);
+    const filePath = "/workspace/notes/today.md";
+    const saved = { filePath, error: null, savedContent: "" };
+    acknowledge(saved);
+    appMocks.editorContent = "";
+    acknowledge({ ...saved, filePath: "/other/today.md" });
+    acknowledge({ ...saved, error: "写入失败" });
+    acknowledge({ filePath, error: null });
+    expect(appMocks.setFileSaveState).not.toHaveBeenCalled();
+    acknowledge(saved);
+    expect(appMocks.setFileSaveState).toHaveBeenCalledExactlyOnceWith(
+      filePath,
+      "clean",
+      null,
+    );
+    view.unmount();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it("preserves pending Markdown and rich edits when a floating write finishes", () => {
+    const filePath = "/workspace/notes/today.md";
+    let acknowledge!: (state: QuickEditorSaveState) => void;
+    window.electronAPI.onQuickEditorSaveState = (listener) => {
+      acknowledge = listener;
+      return () => {};
+    };
+    render(<App />);
+    const saved = {
+      filePath,
+      error: null,
+      savedContent: appMocks.editorContent,
+    };
+    editorSaveCoordinator.schedule(filePath, "newer");
+    appMocks.setFileSaveState.mockClear();
+    try {
+      acknowledge(saved);
+    } finally {
+      editorSaveCoordinator.cancel(filePath);
+    }
+    const runtime = vi
+      .spyOn(richDocumentSessionManager, "getRuntime")
+      .mockReturnValue({ hasPendingDocumentChange: () => true } as ReturnType<
+        typeof richDocumentSessionManager.getRuntime
+      >);
+    try {
+      acknowledge(saved);
+    } finally {
+      runtime.mockRestore();
+    }
+    expect(appMocks.setFileSaveState).not.toHaveBeenCalled();
   });
 
   it.each(["queued", "writing"])(

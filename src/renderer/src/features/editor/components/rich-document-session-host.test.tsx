@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditorPanelGroup } from "@/store/editor.store";
 import { useEditorStore } from "@/store/editor.store";
 import {
+  backgroundEditorSaveCoordinator,
   editorSaveCoordinator,
   flushEditorChange,
   richDocumentSessionManager,
@@ -29,6 +30,7 @@ const sessionMocks = vi.hoisted(() => ({
       path: string;
     } | null;
     onDocumentChange: () => void;
+    onMarkdownUnchanged: (content: string) => void;
     onMarkdownChange: (content: string) => void;
     onParseStateChange: (message: string | null) => void;
     onSerializationError: (message: string | null) => void;
@@ -284,6 +286,93 @@ describe("RichDocumentSessionHost", () => {
 
     release();
   });
+
+  it("clears temporary dirty flags for a reverted rich edit in both panes", () => {
+    const path = "C:/notes/shared.md";
+    useEditorStore.setState({
+      activeGroupId: "group-1",
+      panelGroups: createGroups(path),
+    });
+    render(<RichDocumentSessionHost path={path} />);
+    act(() => {
+      sessionMocks.controller!.onDocumentChange();
+      sessionMocks.controller!.onDocumentChange();
+      sessionMocks.controller!.onMarkdownUnchanged("# Large");
+    });
+    for (const group of useEditorStore.getState().panelGroups) {
+      expect(group.tabs[0]).toMatchObject({
+        isDirty: false,
+        saveStatus: "clean",
+      });
+    }
+    expect(editorSaveCoordinator.hasPending(path)).toBe(false);
+  });
+
+  it.each([
+    "prior dirty",
+    "new source",
+    "new version",
+    "write",
+    "background",
+    "error",
+  ])("keeps unrelated dirty state after a reverted edit (%s)", (scenario) => {
+    const path = "C:/notes/shared.md";
+    useEditorStore.setState({
+      activeGroupId: "group-1",
+      panelGroups: [createGroups(path)[0]],
+    });
+    if (scenario === "prior dirty")
+      setAllTabs({ isDirty: true, saveStatus: "dirty" });
+    render(<RichDocumentSessionHost path={path} />);
+    act(() => {
+      sessionMocks.controller!.onDocumentChange();
+      if (scenario === "new source") setAllTabs({ content: "# Newer" });
+      if (scenario === "new version") setAllTabs({ reloadKey: 3 });
+      if (scenario === "write")
+        editorSaveCoordinator.schedule("C:\\notes\\shared.md", "# Writing");
+      if (scenario === "background")
+        vi.spyOn(backgroundEditorSaveCoordinator, "hasPending").mockReturnValue(
+          true,
+        );
+      if (scenario === "error")
+        setAllTabs({ saveStatus: "error", errorMessage: "保存失败" });
+      sessionMocks.controller!.onMarkdownUnchanged("# Large");
+    });
+    expect(useEditorStore.getState().panelGroups[0].tabs[0].isDirty).toBe(true);
+  });
+
+  it.each([
+    ["", false],
+    ["# Draft", true],
+  ] as const)(
+    "restores an untitled document's save state after undo (%s)",
+    (content, dirty) => {
+      const tab = createTab("tab-1", null);
+      tab.content = content;
+      tab.isDirty = dirty;
+      tab.saveStatus = dirty ? "dirty" : "clean";
+      const path = getEditorDocumentPath(tab);
+      useEditorStore.setState({
+        activeGroupId: "group-1",
+        panelGroups: [
+          {
+            id: "group-1",
+            activeTabId: tab.id,
+            direction: "horizontal",
+            tabs: [tab],
+          },
+        ],
+      });
+      render(<RichDocumentSessionHost path={path} />);
+      act(() => {
+        sessionMocks.controller!.onDocumentChange();
+        sessionMocks.controller!.onMarkdownUnchanged(content);
+      });
+      expect(useEditorStore.getState().panelGroups[0].tabs[0].isDirty).toBe(
+        dirty,
+      );
+    },
+  );
 
   it("exposes serialization failures and clears them after a successful retry", () => {
     const path = "C:/notes/serialization-error.md";

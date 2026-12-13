@@ -5354,6 +5354,54 @@ describe("BlockNoteEditor persistent session runtime", () => {
     }
   });
 
+  it("reports unchanged Markdown only when the reverted rich edit is still current", async () => {
+    setupMatchMedia();
+    setupDomMeasurements();
+    const path = "C:/notes/undo-before-save.md";
+    setupSessionTab(path);
+    const session = renderRealSession(path);
+    try {
+      await waitFor(() => expect(session.runtime.current).not.toBeNull());
+      await waitFor(() =>
+        expect(markdownMocks.serializeMarkdown).toHaveBeenCalled(),
+      );
+      const baseline =
+        await markdownMocks.serializeMarkdown.mock.results[0].value;
+      const runtime = session.runtime.current!;
+      const edit = (text: string) => {
+        runtime.markUserIntent();
+        act(() => {
+          runtime.editor.updateBlock(runtime.editor.document[0], {
+            content: text,
+          });
+        });
+      };
+      edit("Changed");
+      edit("Initial");
+      const previous = createDeferred<string>();
+      markdownMocks.serializeMarkdown.mockImplementationOnce(
+        () => previous.promise,
+      );
+      const flushing = runtime.serializePendingChange();
+      edit("Newer");
+      previous.resolve(baseline);
+      await act(async () => flushing);
+      expect(session.callbacks.onMarkdownUnchanged).not.toHaveBeenCalled();
+      expect(runtime.hasPendingDocumentChange?.()).toBe(true);
+
+      edit("Initial");
+      await act(async () => runtime.serializePendingChange());
+      expect(session.callbacks.onMarkdownUnchanged).toHaveBeenCalledWith(
+        "# Initial",
+      );
+      expect(session.callbacks.onMarkdownChange).not.toHaveBeenCalled();
+      expect(editorSaveCoordinator.hasPending(path)).toBe(false);
+    } finally {
+      editorSaveCoordinator.cancel(path);
+      session.view.unmount();
+    }
+  });
+
   it("reports a serialization failure and retries the pending revision", async () => {
     setupMatchMedia();
     setupDomMeasurements();
@@ -6967,6 +7015,7 @@ function createRealSession(path: string, sourceContent = "# Initial") {
   const callbacks = {
     onFileDrop: vi.fn(),
     onDocumentChange: vi.fn(),
+    onMarkdownUnchanged: vi.fn(),
     onMarkdownChange: vi.fn((content: string) => {
       const diffState = useDiffStore.getState();
       if (diffState.isOpen && diffState.filePath === path) {
@@ -6989,6 +7038,7 @@ function createRealSession(path: string, sourceContent = "# Initial") {
     getBoundTabIds: () => ["tab-session"],
     onFileDrop: callbacks.onFileDrop,
     onDocumentChange: callbacks.onDocumentChange,
+    onMarkdownUnchanged: callbacks.onMarkdownUnchanged,
     onMarkdownChange: callbacks.onMarkdownChange,
     onWordCountChange: callbacks.onWordCountChange,
     onParseStateChange: callbacks.onParseStateChange,

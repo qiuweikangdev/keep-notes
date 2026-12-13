@@ -557,6 +557,37 @@ describe("quick editor floating window", () => {
     });
   });
 
+  it("confirms only the latest completed write to its originating main window", async () => {
+    const source = { groupId: "g", tabId: "t", filePath: "/notes/save.md" };
+    const other = {
+      ...windowMocks.mainWindow,
+      webContents: { send: vi.fn() },
+    } as unknown as Electron.BrowserWindow;
+    const win = createQuickEditorWindow({ source, content: "original" });
+    createQuickEditorWindow({ source, content: "other" }, other);
+    const channel = IPC_CHANNELS.QUICK_EDITOR.SAVE_STATE;
+    const send = windowMocks.mainWindow.webContents.send;
+    let finish!: () => void;
+    fileMocks.writeFileContent.mockImplementationOnce(
+      () =>
+        new Promise<undefined>((resolve) => {
+          finish = () => resolve(undefined);
+        }),
+    );
+    syncQuickEditorContent({ source, content: "first" }, win);
+    syncQuickEditorContent({ source, content: "" }, win);
+    expect(send).not.toHaveBeenCalledWith(channel, expect.anything());
+    finish();
+    await flushQuickEditorContent(source);
+    expect(send.mock.calls.filter(([event]) => event === channel)).toEqual([
+      [channel, { filePath: source.filePath, error: null, savedContent: "" }],
+    ]);
+    expect(other.webContents.send).not.toHaveBeenCalledWith(
+      channel,
+      expect.anything(),
+    );
+  });
+
   it("keeps detached floating-editor updates out of the main window", async () => {
     const source = {
       groupId: "group-1",
@@ -572,6 +603,7 @@ describe("quick editor floating window", () => {
       win,
     );
 
+    await flushQuickEditorContent(source);
     expect(windowMocks.mainWindow.webContents.send).not.toHaveBeenCalled();
     await vi.waitFor(() => {
       expect(fileMocks.writeFileContent).toHaveBeenCalledWith(
@@ -820,11 +852,23 @@ describe("quick editor floating window", () => {
     fileMocks.writeFileContent.mockRejectedValueOnce(new Error("disk full"));
     syncQuickEditorContent({ content: "latest unsaved", source }, win);
     await expect(flushQuickEditorContent(source)).rejects.toThrow("disk full");
+    expect(windowMocks.mainWindow.webContents.send).not.toHaveBeenCalledWith(
+      IPC_CHANNELS.QUICK_EDITOR.SAVE_STATE,
+      expect.anything(),
+    );
     expect(win.webContents.send).toHaveBeenCalledWith(
       IPC_CHANNELS.QUICK_EDITOR.SAVE_STATE,
       { filePath: source.filePath, error: "disk full" },
     );
     await expect(flushQuickEditorContent(source)).resolves.toBeUndefined();
+    expect(windowMocks.mainWindow.webContents.send).toHaveBeenCalledWith(
+      IPC_CHANNELS.QUICK_EDITOR.SAVE_STATE,
+      {
+        filePath: source.filePath,
+        error: null,
+        savedContent: "latest unsaved",
+      },
+    );
     expect(fileMocks.writeFileContent).toHaveBeenLastCalledWith(
       source.filePath,
       "latest unsaved",

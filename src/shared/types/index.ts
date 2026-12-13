@@ -223,6 +223,8 @@ export interface QuickEditorSaveResult {
 export interface QuickEditorSaveState {
   filePath: string;
   error: string | null;
+  // 仅在向来源主窗口确认写盘成功时附带，空字符串也是有效快照。
+  savedContent?: string;
 }
 
 export type WindowOpenTarget =

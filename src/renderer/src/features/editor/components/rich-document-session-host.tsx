@@ -3,9 +3,10 @@ import { createPortal } from "react-dom";
 
 import { useElectron } from "@/hooks/use-electron";
 import { useDiffStore } from "@/store/diff.store";
-import type { EditorState } from "@/store/editor.store";
+import type { EditorState, EditorTab } from "@/store/editor.store";
 import { useEditorStore } from "@/store/editor.store";
 import {
+  backgroundEditorSaveCoordinator,
   editorCache,
   editorSaveCoordinator,
   type FlushEditorChangeOptions,
@@ -170,6 +171,8 @@ export function RichDocumentSessionHost({
     return element;
   });
   const controller = useMemo<RichEditorSessionController>(() => {
+    // 只记录本轮富文本编辑从已保存变成待保存的标签，避免误清已有的草稿或写入错误。
+    const cleanBeforeEdit = new Map<string, EditorTab>();
     const getActiveBinding = (): RichEditorBinding | null => {
       const active = richDocumentSessionManager.getActiveBinding();
       if (active?.path === normalizedPath) {
@@ -198,6 +201,11 @@ export function RichDocumentSessionHost({
               ) {
                 return tab;
               }
+              if (!tab.isDirty && tab.saveStatus === "clean") {
+                cleanBeforeEdit.set(tab.id, tab);
+              } else {
+                cleanBeforeEdit.delete(tab.id);
+              }
               changed = true;
               groupChanged = true;
               return { ...tab, isDirty: true, saveStatus: "dirty" as const };
@@ -207,7 +215,52 @@ export function RichDocumentSessionHost({
           return changed ? { panelGroups } : state;
         });
       },
+      onMarkdownUnchanged: (source) => {
+        if (!cleanBeforeEdit.size) return;
+        const store = useEditorStore.getState();
+        const targets = store.panelGroups.flatMap((group) =>
+          group.tabs.flatMap((tab) =>
+            matchesEditorDocumentPath(tab, normalizedPath)
+              ? [{ group, tab }]
+              : [],
+          ),
+        );
+        // 切换文件、外部重载或分屏新输入期间，旧快照不能替整份文档确认已保存。
+        const canRestore = targets.every(({ tab }) => {
+          const original = cleanBeforeEdit.get(tab.id);
+          return (
+            original?.content === source &&
+            tab.content === source &&
+            tab.reloadKey === original.reloadKey &&
+            !tab.pendingFilePath &&
+            tab.loadStatus === "ready" &&
+            tab.saveStatus === "dirty" &&
+            !tab.errorMessage
+          );
+        });
+        cleanBeforeEdit.clear();
+        if (!canRestore || !targets.length) return;
+        if (isUntitledDocument) {
+          if (!source.trim()) {
+            for (const { group, tab } of targets)
+              store.setTabContent(group.id, tab.id, source);
+          }
+          return;
+        }
+        if (
+          backgroundEditorSaveCoordinator.hasPending(normalizedPath) ||
+          editorSaveCoordinator
+            .getPendingPaths()
+            .some(
+              (pending) =>
+                normalizeRichDocumentPath(pending) === normalizedPath,
+            )
+        )
+          return;
+        store.setFileSaveState(normalizedPath, "clean", null);
+      },
       onMarkdownChange: (content) => {
+        cleanBeforeEdit.clear();
         const store = useEditorStore.getState();
         const synchronizedTabIds = selectSynchronizedTabIds(
           normalizedPath,

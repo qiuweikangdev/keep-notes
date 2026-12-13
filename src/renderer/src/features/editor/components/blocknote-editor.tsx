@@ -1804,6 +1804,7 @@ export interface RichEditorSessionController {
     binding: RichEditorBinding,
   ) => Promise<void> | void;
   onDocumentChange: () => void;
+  onMarkdownUnchanged: (source: string) => void;
   onMarkdownChange: (content: string) => void;
   onWordCountChange: (count: number) => void;
   onParseStateChange: (message: string | null) => void;
@@ -3825,6 +3826,7 @@ function MountedBlockNoteEditor({
           baselineRetryBlocksRef.current = null;
         }
         // 同一次序列化和缓存必须使用同一棵不可变块快照；输入可能在异步导出期间继续更新。
+        const serializedDocument = editor.prosemirrorState.doc;
         const serializedBlocks = editor.document;
         const serialized = await measureEditorOperation(
           "editor:serialize",
@@ -3867,6 +3869,13 @@ function MountedBlockNoteEditor({
           if (!isCurrentLifecycle()) return;
           if (pendingRevision !== null) {
             changeGateRef.current.markSerialized(pendingRevision);
+            // 撤销后可能回到原文。只有当前文档仍是这次导出的版本，才能撤回临时脏标记。
+            if (
+              editor.prosemirrorState.doc === serializedDocument &&
+              !changeGateRef.current.hasPendingDocumentChange()
+            ) {
+              controllerRef.current.onMarkdownUnchanged(contentRef.current);
+            }
           }
           return;
         }

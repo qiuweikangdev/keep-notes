@@ -20,9 +20,16 @@ import { APP_BEHAVIOR_CONFIG } from "@/config/app-behavior";
 import { useTheme } from "@/hooks/use-theme";
 import { QuickEditorWindow } from "@/features/editor/components/quick-editor-window";
 import { editorFindController } from "@/features/editor/lib/editor-find-controller";
-import { editorSaveCoordinator } from "@/features/editor/lib/editor-runtime";
+import {
+  backgroundEditorSaveCoordinator,
+  editorSaveCoordinator,
+  richDocumentSessionManager,
+} from "@/features/editor/lib/editor-runtime";
 import { requestEditorViewportPreservation } from "@/features/editor/lib/editor-viewport";
-import { getEditorDocumentPath } from "@/features/editor/lib/editor-document-path";
+import {
+  getEditorDocumentPath,
+  matchesEditorDocumentPath,
+} from "@/features/editor/lib/editor-document-path";
 import { isGitDialogOpen } from "@/features/git/lib/git-dialog";
 import type {
   QuickEditorWindowContent,
@@ -477,6 +484,35 @@ function MainApplication() {
     };
 
     return window.electronAPI.onQuickEditorContentUpdated(applyLiveContent);
+  }, []);
+
+  useEffect(() => {
+    return window.electronAPI.onQuickEditorSaveState?.(
+      ({ filePath, error, savedContent }) => {
+        if (error !== null || typeof savedContent !== "string") return;
+        const state = useEditorStore.getState();
+        const tabs = state.panelGroups.flatMap((group) =>
+          group.tabs.filter((tab) => matchesEditorDocumentPath(tab, filePath)),
+        );
+        // 同一路径的保存状态由分栏共享，浮窗回执不能盖过本地尚未同步的输入。
+        if (
+          !tabs.some((tab) => tab.isDirty) ||
+          tabs.some(
+            (tab) =>
+              !tab.filePath ||
+              tab.pendingFilePath ||
+              tab.content !== savedContent ||
+              editorSaveCoordinator.hasPending(tab.filePath),
+          ) ||
+          backgroundEditorSaveCoordinator.hasPending(filePath) ||
+          richDocumentSessionManager
+            .getRuntime(filePath)
+            ?.hasPendingDocumentChange?.()
+        )
+          return;
+        state.setFileSaveState(filePath, "clean", null);
+      },
+    );
   }, []);
 
   // 监听来自菜单的搜索事件

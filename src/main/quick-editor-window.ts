@@ -53,10 +53,16 @@ const quickEditorWindowSources = new Map<
   NonNullable<QuickEditorWindowContent["source"]>
 >();
 const detachedQuickEditorSources = new Map<BrowserWindow, Set<string>>();
+interface QuickEditorWriteSnapshot {
+  content: string;
+  owner: BrowserWindow | null;
+  source: NonNullable<QuickEditorWindowContent["source"]>;
+}
+
 interface QuickEditorFileWrite {
   error?: Error;
   complete: Promise<void>;
-  content: string;
+  snapshot: QuickEditorWriteSnapshot;
   isWriting: boolean;
   resolve: () => void;
 }
@@ -65,11 +71,15 @@ const quickEditorFileWrites = new Map<string, QuickEditorFileWrite>();
 let movingSource: {
   from: string;
   to: string;
-  queued: Map<string, string>;
+  queued: Map<string, QuickEditorWriteSnapshot>;
 } | null = null;
 
 registerFilePathMove(async (from, to) => {
-  const move = { from, to, queued: new Map<string, string>() };
+  const move = {
+    from,
+    to,
+    queued: new Map<string, QuickEditorWriteSnapshot>(),
+  };
   movingSource = move;
   const finish = (moved: boolean) => {
     if (moved) {
@@ -112,10 +122,10 @@ registerFilePathMove(async (from, to) => {
     }
     movingSource = null;
     // 迁移期间的最后一次输入在成功时写入新路径，失败时仍写回原文件。
-    for (const [path, content] of move.queued)
+    for (const [path, snapshot] of move.queued)
       persistQuickEditorFile(
         moved ? relocatedPath(path, from, to) : path,
-        content,
+        snapshot,
       );
   };
   try {
@@ -136,17 +146,20 @@ const quickEditorCollapseStates = new Map<
 >();
 
 /** 串行写入同一来源文件，并在写入期间只保留最新的浮窗快照。 */
-function persistQuickEditorFile(filePath: string, content: string): void {
+function persistQuickEditorFile(
+  filePath: string,
+  snapshot: QuickEditorWriteSnapshot,
+): void {
   if (
     movingSource &&
     relocatedPath(filePath, movingSource.from, movingSource.to) !== filePath
   ) {
-    movingSource.queued.set(filePath, content);
+    movingSource.queued.set(filePath, snapshot);
     return;
   }
   const current = quickEditorFileWrites.get(filePath);
   if (current) {
-    current.content = content;
+    current.snapshot = snapshot;
     if (!current.error) return;
     quickEditorFileWrites.delete(filePath);
   }
@@ -157,7 +170,7 @@ function persistQuickEditorFile(filePath: string, content: string): void {
   });
   const state: QuickEditorFileWrite = {
     complete,
-    content,
+    snapshot,
     isWriting: false,
     resolve,
   };
@@ -168,9 +181,9 @@ function persistQuickEditorFile(filePath: string, content: string): void {
     state.isWriting = true;
 
     while (quickEditorFileWrites.get(filePath) === state) {
-      const snapshot = state.content;
+      const { content } = state.snapshot;
       try {
-        await writeFileContent(filePath, snapshot);
+        await writeFileContent(filePath, content);
       } catch (error) {
         // 写入失败保留最新快照；等待者和关联浮窗都必须得到失败状态。
         state.error = error instanceof Error ? error : new Error(String(error));
@@ -180,9 +193,22 @@ function persistQuickEditorFile(filePath: string, content: string): void {
         return;
       }
 
-      if (state.content === snapshot) {
+      if (state.snapshot.content === content) {
         quickEditorFileWrites.delete(filePath);
         publishQuickEditorSaveState(filePath, null);
+        // 只有写入的最后一版才回执给来源窗口，避免误清其他工作区或后续输入。
+        const { owner, source } = state.snapshot;
+        if (
+          owner &&
+          !owner.isDestroyed() &&
+          !isDetachedQuickEditorSource(owner, source)
+        ) {
+          owner.webContents.send(IPC_CHANNELS.QUICK_EDITOR.SAVE_STATE, {
+            filePath,
+            error: null,
+            savedContent: content,
+          });
+        }
         state.resolve();
         return;
       }
@@ -601,7 +627,11 @@ export function createQuickEditorWindow(
           while (!win.isDestroyed()) {
             if (typeof snapshot !== "string")
               throw new Error("编辑器尚未就绪，请稍后重试");
-            persistQuickEditorFile(source.filePath!, snapshot);
+            persistQuickEditorFile(source.filePath!, {
+              content: snapshot,
+              owner: mainWindow,
+              source,
+            });
             await flushQuickEditorContent(source);
             if (win.isDestroyed()) return;
             const current: unknown = await win.webContents.executeJavaScript(
@@ -900,7 +930,11 @@ export function syncQuickEditorContent(
   if (senderIsQuickEditor) {
     if (source.filePath) {
       // 来源路径取自主进程创建浮窗时保存的关联关系，不信任渲染进程临时传入的路径。
-      persistQuickEditorFile(source.filePath, content.content);
+      persistQuickEditorFile(source.filePath, {
+        content: content.content,
+        owner: mainWindow,
+        source,
+      });
     }
 
     if (
@@ -955,7 +989,7 @@ export async function flushQuickEditorContent(source: unknown): Promise<void> {
   if (!normalizedSource?.filePath) return;
   const pending = quickEditorFileWrites.get(normalizedSource.filePath);
   if (pending?.error)
-    persistQuickEditorFile(normalizedSource.filePath, pending.content);
+    persistQuickEditorFile(normalizedSource.filePath, pending.snapshot);
   await quickEditorFileWrites.get(normalizedSource.filePath)?.complete;
   const error = quickEditorFileWrites.get(normalizedSource.filePath)?.error;
   if (error) throw error;
