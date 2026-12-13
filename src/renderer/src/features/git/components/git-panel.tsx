@@ -1014,22 +1014,19 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
           return;
         }
 
-        if (isImageFile(filePath)) {
-          openDiff(filePath, baseContent, changedContent, {
-            oldTitle: variant === "staged" ? "HEAD" : "暂存区",
-            newTitle: variant === "staged" ? "暂存区" : "工作区",
-          });
-        } else {
-          openDiff(filePath, baseContent, changedContent);
-        }
-        updateContent(baseContent, changedContent);
+        // 暂存区比较只展示 HEAD 与 INDEX，不允许放弃预览里看不到的工作区修改。
+        openDiff(filePath, baseContent, changedContent, {
+          source: variant === "staged" ? "staged" : "worktree",
+          oldTitle: variant === "staged" ? "HEAD" : "暂存区",
+          newTitle: variant === "staged" ? "暂存区" : "工作区",
+        });
       } catch (error) {
         console.error("Failed to read file for diff:", error);
         showMessage("error", "加载文件差异失败");
         closeDiff();
       }
     },
-    [getCurrentDir, openDiff, updateContent, closeDiff, getFileHeadContent],
+    [getCurrentDir, openDiff, closeDiff, getFileHeadContent],
   );
 
   const handleDiffCommitFile = useCallback(
@@ -1040,9 +1037,8 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
       const displayPath = getCommitFileDisplayPath(file);
       openDiff(displayPath, "", "", {
         source: "history",
-        ...(isImageFile(file.path)
-          ? { oldTitle: "父提交", newTitle: "当前提交" }
-          : {}),
+        oldTitle: "父提交",
+        newTitle: "当前提交",
       });
 
       try {

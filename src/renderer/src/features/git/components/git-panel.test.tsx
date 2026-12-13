@@ -994,6 +994,7 @@ describe("GitPanel", () => {
         "changed.md",
         "index content",
         "working tree content",
+        { source: "worktree", oldTitle: "暂存区", newTitle: "工作区" },
       );
     });
   });
@@ -1044,6 +1045,7 @@ describe("GitPanel", () => {
           {
             oldTitle: kind === "staged" ? "HEAD" : "暂存区",
             newTitle: kind === "staged" ? "暂存区" : "工作区",
+            source: kind === "staged" ? "staged" : "worktree",
           },
         ),
       );
@@ -1103,6 +1105,7 @@ describe("GitPanel", () => {
         "partially-staged.md",
         "head content",
         "index content",
+        { source: "staged", oldTitle: "HEAD", newTitle: "暂存区" },
       );
     });
   });
@@ -1578,7 +1581,7 @@ describe("GitPanel", () => {
       "src/renderer/src/features/git/components/git-panel.tsx",
       "",
       "",
-      { source: "history" },
+      { source: "history", oldTitle: "父提交", newTitle: "当前提交" },
     );
     expect(electronMocks.getCommitFileContent).toHaveBeenCalledWith(
       "/notes",
