@@ -24,6 +24,7 @@ import type {
   GitCommitChangedFile,
 } from "@/types";
 import { useGitHistory } from "../lib/use-git-history";
+import { useGitDiffRequest } from "../lib/use-git-diff-request";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
@@ -383,6 +384,12 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
   const commitHistory = history?.items ?? [];
   const selectedCommitHash = selection?.hash ?? "";
   const selectedCommitDetail = selection?.detail;
+  const beginDiffRequest = useGitDiffRequest(
+    isOpen ? currentDir : "",
+    currentBranch,
+    activeTab,
+    selectedCommitHash,
+  );
   const getCurrentDir = useCallback(() => currentDir, [currentDir]);
   const canPush = !loading && (gitStatus?.ahead ?? 0) > 0;
   const isMainDialogOpen = isOpen && isGitRepo !== false;
@@ -890,6 +897,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
     async (filePath: string, variant: GitChangeSection, isDeleted = false) => {
       const dir = getCurrentDir();
       if (!dir) return;
+      const isCurrent = beginDiffRequest();
 
       try {
         const sep = dir.includes("\\") ? "\\" : "/";
@@ -933,6 +941,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
                 readWorkingContent(),
               ]);
 
+        if (!isCurrent()) return;
         if (areDiffContentsEqual(baseContent, changedContent)) {
           showNoDiffContentToast();
           return;
@@ -944,13 +953,12 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
           oldTitle: variant === "staged" ? "HEAD" : "暂存区",
           newTitle: variant === "staged" ? "暂存区" : "工作区",
         });
-      } catch (error) {
-        console.error("Failed to read file for diff:", error);
+      } catch {
+        if (!isCurrent()) return;
         showMessage("error", "加载文件差异失败");
-        closeDiff();
       }
     },
-    [getCurrentDir, openDiff, closeDiff, getFileHeadContent],
+    [getCurrentDir, openDiff, beginDiffRequest, getFileHeadContent],
   );
 
   const handleDiffCommitFile = useCallback(
@@ -964,6 +972,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
         oldTitle: "父提交",
         newTitle: "当前提交",
       });
+      const isCurrent = beginDiffRequest();
 
       try {
         const result = await getCommitFileContent(
@@ -973,14 +982,15 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
           file.status,
           file.oldPath,
         );
+        if (!isCurrent()) return;
         if (result.code === CodeResult.Success && result.data) {
           updateContent(result.data.oldContent, result.data.newContent);
         } else {
           closeDiff();
           showMessage("error", result.message || "加载提交文件差异失败");
         }
-      } catch (error) {
-        console.error("Failed to read commit file for diff:", error);
+      } catch {
+        if (!isCurrent()) return;
         closeDiff();
         showMessage("error", "加载提交文件差异失败");
       }
@@ -988,6 +998,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
     [
       getCurrentDir,
       selectedCommitHash,
+      beginDiffRequest,
       openDiff,
       getCommitFileContent,
       updateContent,

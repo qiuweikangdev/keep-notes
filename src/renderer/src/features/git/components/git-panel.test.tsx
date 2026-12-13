@@ -83,8 +83,11 @@ vi.mock("@/store/editor.store", () => ({
 }));
 
 vi.mock("@/store/diff.store", () => ({
-  useDiffStore: <T,>(selector: (state: typeof diffStoreMock) => T) =>
-    selector(diffStoreMock),
+  useDiffStore: Object.assign(
+    <T,>(selector: (state: typeof diffStoreMock) => T) =>
+      selector(diffStoreMock),
+    { getState: () => diffStoreMock },
+  ),
 }));
 
 describe("GitPanel", () => {
@@ -977,6 +980,24 @@ describe("GitPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "收起更改" }));
 
     expect(screen.queryByText("changed.md")).not.toBeInTheDocument();
+  });
+
+  it("does not replace a newer Git comparison with a delayed file read", async () => {
+    let resolve!: () => void;
+    electronMocks.getFileHeadContent.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = () => done({ code: CodeResult.Success, data: "older" });
+        }),
+    );
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByText("changed.md"));
+    fireEvent.click(screen.getByText("removed.md"));
+    await waitFor(() => expect(diffStoreMock.openDiff).toHaveBeenCalledOnce());
+    resolve();
+    await new Promise((done) => setTimeout(done, 0));
+    expect(diffStoreMock.openDiff).toHaveBeenCalledOnce();
+    expect(diffStoreMock.openDiff.mock.calls[0][0]).toBe("removed.md");
   });
 
   it("opens an unstaged diff between the index and working tree", async () => {
