@@ -24,6 +24,7 @@ const MAX_OWN_WRITE_PATHS = 128;
 export class EditorSaveCoordinator {
   private revision = 0;
   private readonly pending = new Map<string, PendingSave>();
+  private readonly discarding = new Set<string>();
   private readonly ownWrites = new Map<string, OwnWriteRecord[]>();
   private expiryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -66,6 +67,7 @@ export class EditorSaveCoordinator {
   }
 
   async flush(path: string): Promise<boolean> {
+    if (this.discarding.has(path)) return false;
     const pending = this.pending.get(path);
     if (!pending) {
       return true;
@@ -108,19 +110,38 @@ export class EditorSaveCoordinator {
     this.pending.delete(path);
   }
 
-  async cancelAndWait(path: string): Promise<void> {
-    while (true) {
+  // 放弃期间暂停自动保存，保留失败文件的草稿。等待期间的新版本由原写入队列继续接管。
+  async pauseForDiscard(paths: string[]) {
+    if (paths.some((path) => this.discarding.has(path))) return null;
+    const versions = new Map<string, number | undefined>();
+    const writes = paths.map((path) => {
+      this.discarding.add(path);
       const pending = this.pending.get(path);
-      if (!pending) return;
-
-      if (pending.timer) {
+      versions.set(path, pending?.revision);
+      if (pending?.timer) {
         clearTimeout(pending.timer);
+        pending.timer = null;
       }
-      this.pending.delete(path);
+      return pending?.inFlight;
+    });
+    await Promise.all(writes);
 
-      // 已进入 IPC 写盘的任务无法中断；等待其结束后再允许 Git 恢复文件。
-      await pending.inFlight;
-    }
+    const hasNewerEdit = (path: string) => {
+      const current = this.pending.get(path);
+      return !!current && current.revision !== versions.get(path);
+    };
+    return {
+      hasNewerEdit,
+      release: (discarded: Set<string>) => {
+        for (const path of paths) {
+          this.discarding.delete(path);
+          const pending = this.pending.get(path);
+          if (discarded.has(path) && !hasNewerEdit(path)) this.cancel(path);
+          else if (pending && !pending.timer)
+            this.schedule(path, pending.content);
+        }
+      },
+    };
   }
 
   isOwnWrite(path: string, content: string): boolean {

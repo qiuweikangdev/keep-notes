@@ -7,6 +7,25 @@ describe("EditorSaveCoordinator", () => {
     vi.useFakeTimers();
   });
 
+  it("protects delayed writes during discard and resumes only failures or new edits", async () => {
+    const write = vi.fn().mockResolvedValue(undefined);
+    const saves = new EditorSaveCoordinator({ delayMs: 800, write });
+    const paths = ["ok.md", "failed.md", "changed.md"];
+    for (const path of paths) saves.schedule(path, "old");
+    const paused = await saves.pauseForDiscard(paths);
+    expect(await saves.pauseForDiscard(["ok.md"])).toBeNull();
+    saves.schedule("changed.md", "edited during discard");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(write).not.toHaveBeenCalled();
+    expect(paused?.hasNewerEdit("changed.md")).toBe(true);
+    paused?.release(new Set(["ok.md", "changed.md"]));
+    await vi.advanceTimersByTimeAsync(800);
+    expect(write.mock.calls).toEqual([
+      ["failed.md", "old"],
+      ["changed.md", "edited during discard"],
+    ]);
+  });
+
   it("persists only the latest revision after the idle delay", async () => {
     const write = vi.fn().mockResolvedValue(undefined);
     const coordinator = new EditorSaveCoordinator({ delayMs: 800, write });

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { CodeResult } from "@/types";
 import { GIT_STATUS_CHANGE_EVENT } from "@/features/git/lib/git-status-change";
 import {
@@ -6,8 +6,13 @@ import {
   type EditorPanelGroup,
   type EditorTab,
 } from "@/store/editor.store";
-import { editorSaveCoordinator } from "./editor-runtime";
-import { discardFileChanges } from "./discard-file-changes";
+import { useTreeStore } from "@/store/tree.store";
+import {
+  editorCache,
+  editorSaveCoordinator,
+  registerEditorChangeFlusher,
+} from "./editor-runtime";
+import { discardEditorFiles, discardFileChanges } from "./discard-file-changes";
 
 function createEditorTab(
   id: string,
@@ -32,6 +37,23 @@ function createEditorTab(
 }
 
 describe("discardFileChanges", () => {
+  const discard = vi.fn();
+  beforeEach(() => {
+    useTreeStore.setState({ treeRoot: { key: "/notes", title: "notes" } });
+    Object.defineProperty(window, "gitAPI", {
+      configurable: true,
+      value: { discardWorkingTreeFiles: discard },
+    });
+    discard.mockReset().mockImplementation(async (_dir, files: string[]) => ({
+      code: CodeResult.Success,
+      data: { restored: files, deleted: [], failed: [] },
+    }));
+  });
+  afterEach(() => {
+    for (const path of editorSaveCoordinator.getPendingPaths())
+      editorSaveCoordinator.cancel(path);
+  });
+
   it("restores an image without decoding it into the Markdown cache", async () => {
     useEditorStore.setState({ panelGroups: [] });
     const readFile = vi.fn();
@@ -42,8 +64,7 @@ describe("discardFileChanges", () => {
     const electron = {
       getGitStatus: vi.fn().mockResolvedValue({ code: CodeResult.Success }),
       getFileHeadContent: vi.fn(),
-      discardChanges: vi.fn().mockResolvedValue({ code: CodeResult.Success }),
-      loadTree: vi.fn().mockResolvedValue(undefined),
+      discardWorkingTreeFiles: vi.fn(discardEditorFiles),
     };
     expect(
       await discardFileChanges(
@@ -53,11 +74,10 @@ describe("discardFileChanges", () => {
         { skipChangeCheck: true },
       ),
     ).toEqual({ success: true });
-    expect(electron.discardChanges).toHaveBeenCalledWith(
-      "/notes",
+    expect(electron.discardWorkingTreeFiles).toHaveBeenCalledWith("/notes", [
       "attachments/icon.ico",
-    );
-    expect(electron.loadTree).toHaveBeenCalledWith("/notes");
+    ]);
+    expect(discard).toHaveBeenCalledWith("/notes", ["attachments/icon.ico"]);
     expect(readFile).not.toHaveBeenCalled();
   });
 
@@ -81,8 +101,7 @@ describe("discardFileChanges", () => {
           conflicted: [],
         },
       }),
-      discardChanges: vi.fn(),
-      loadTree: vi.fn(),
+      discardWorkingTreeFiles: vi.fn(discardEditorFiles),
     } as unknown as Parameters<typeof discardFileChanges>[2];
 
     const result = await discardFileChanges(
@@ -92,8 +111,8 @@ describe("discardFileChanges", () => {
     );
 
     expect(result).toEqual({ success: true, noChanges: true });
-    expect(electron.discardChanges).not.toHaveBeenCalled();
-    expect(electron.loadTree).not.toHaveBeenCalled();
+    expect(electron.discardWorkingTreeFiles).not.toHaveBeenCalled();
+    expect(discard).not.toHaveBeenCalled();
   });
 
   it("skips the stale status precheck when a visible diff already confirmed changes", async () => {
@@ -122,10 +141,7 @@ describe("discardFileChanges", () => {
           conflicted: [],
         },
       }),
-      discardChanges: vi.fn().mockResolvedValue({
-        code: CodeResult.Success,
-      }),
-      loadTree: vi.fn().mockResolvedValue(undefined),
+      discardWorkingTreeFiles: vi.fn(discardEditorFiles),
     } as unknown as Parameters<typeof discardFileChanges>[2];
 
     const statusChangeSpy = vi.fn();
@@ -139,7 +155,10 @@ describe("discardFileChanges", () => {
     window.removeEventListener(GIT_STATUS_CHANGE_EVENT, statusChangeSpy);
 
     expect(result).toEqual({ success: true });
-    expect(electron.discardChanges).toHaveBeenCalledWith("/notes", "readme.md");
+    expect(electron.discardWorkingTreeFiles).toHaveBeenCalledWith("/notes", [
+      "readme.md",
+    ]);
+    expect(electron.getGitStatus).not.toHaveBeenCalled();
     expect(statusChangeSpy).toHaveBeenCalledOnce();
     expect((statusChangeSpy.mock.calls[0][0] as CustomEvent).detail).toEqual({
       repositoryRoot: "/notes",
@@ -194,16 +213,15 @@ describe("discardFileChanges", () => {
           conflicted: [],
         },
       }),
-      discardChanges: vi.fn().mockResolvedValue({
-        code: CodeResult.Success,
-      }),
-      loadTree: vi.fn().mockResolvedValue(undefined),
+      discardWorkingTreeFiles: vi.fn(discardEditorFiles),
     } as unknown as Parameters<typeof discardFileChanges>[2];
 
     const result = await discardFileChanges("/notes", "auth.md", electron);
 
     expect(result).toEqual({ success: true });
-    expect(electron.discardChanges).toHaveBeenCalledWith("/notes", "auth.md");
+    expect(electron.discardWorkingTreeFiles).toHaveBeenCalledWith("/notes", [
+      "auth.md",
+    ]);
     expect(window.electronAPI.readFile).toHaveBeenCalledWith("/notes/auth.md");
     expect(useEditorStore.getState().panelGroups[0].tabs[0]).toMatchObject({
       filePath: "/notes/auth.md",
@@ -259,10 +277,7 @@ describe("discardFileChanges", () => {
         code: CodeResult.Success,
         data: "```javascript\nconst a = 1\n```",
       }),
-      discardChanges: vi.fn().mockResolvedValue({
-        code: CodeResult.Success,
-      }),
-      loadTree: vi.fn().mockResolvedValue(undefined),
+      discardWorkingTreeFiles: vi.fn(discardEditorFiles),
     } as unknown as Parameters<typeof discardFileChanges>[2];
 
     const result = await discardFileChanges(
@@ -272,7 +287,9 @@ describe("discardFileChanges", () => {
     );
 
     expect(result).toEqual({ success: true });
-    expect(electron.discardChanges).toHaveBeenCalledWith("/notes", "aaa.md");
+    expect(electron.discardWorkingTreeFiles).toHaveBeenCalledWith("/notes", [
+      "aaa.md",
+    ]);
     expect(useEditorStore.getState().panelGroups[0].tabs[0]).toMatchObject({
       content: "```javascript\nconst a = 1\n```",
       isDirty: false,
@@ -328,12 +345,10 @@ describe("discardFileChanges", () => {
           conflicted: [],
         },
       }),
-      discardChanges: vi.fn().mockResolvedValue({
-        code: CodeResult.Success,
-      }),
-      loadTree: vi.fn().mockResolvedValue(undefined),
+      discardWorkingTreeFiles: vi.fn(discardEditorFiles),
     } as unknown as Parameters<typeof discardFileChanges>[2];
 
+    useTreeStore.setState({ treeRoot: { key: "C:\\notes", title: "notes" } });
     editorSaveCoordinator.schedule("C:/notes/auth.md", "changed");
     await discardFileChanges("C:\\notes", "auth.md", electron);
 
@@ -387,12 +402,13 @@ describe("discardFileChanges", () => {
           conflicted: [],
         },
       }),
-      discardChanges: vi.fn().mockResolvedValue({
-        code: CodeResult.Success,
-      }),
-      loadTree: vi.fn().mockResolvedValue(undefined),
+      discardWorkingTreeFiles: vi.fn(discardEditorFiles),
     } as unknown as Parameters<typeof discardFileChanges>[2];
 
+    discard.mockResolvedValueOnce({
+      code: CodeResult.Success,
+      data: { restored: [], deleted: ["auth.md"], failed: [] },
+    });
     await discardFileChanges("/notes", "auth.md", electron);
 
     const [uppercaseTab, lowercaseTab] =
@@ -406,6 +422,87 @@ describe("discardFileChanges", () => {
       filePath: null,
       content: "",
       isDirty: false,
+    });
+  });
+
+  it("updates every split for successful files, preserving failed saves and skipping unopened files", async () => {
+    const path = "/notes/shared.md";
+    const failed = "/notes/failed.md";
+    useEditorStore.setState({
+      panelGroups: ["left", "right"].map((id) => ({
+        id,
+        activeTabId: id,
+        direction: "horizontal",
+        tabs: [
+          createEditorTab(id, path, "stale"),
+          createEditorTab(id + "-old", failed, "keep"),
+        ],
+      })),
+    });
+    const readFile = vi.fn().mockResolvedValue("index");
+    Object.defineProperty(window, "electronAPI", {
+      configurable: true,
+      value: { readFile },
+    });
+    editorCache.setContent(path, "stale");
+    editorCache.setContent("/notes/closed.md", "expired");
+    editorSaveCoordinator.schedule(failed, "keep");
+    const unregister = registerEditorChangeFlusher("left", "left", async () => {
+      editorSaveCoordinator.schedule(path, "rich draft");
+    });
+    discard.mockResolvedValueOnce({
+      code: CodeResult.Fail,
+      data: {
+        restored: ["shared.md", "closed.md"],
+        failed: ["failed.md"],
+        deleted: [],
+      },
+    });
+    try {
+      const result = await discardEditorFiles("/notes", [
+        "shared.md",
+        "closed.md",
+        "failed.md",
+      ]);
+      expect(result.code).toBe(CodeResult.Fail);
+      expect(readFile).toHaveBeenCalledExactlyOnceWith(path);
+      expect(editorCache.getContent(path)).toBe("index");
+      expect(editorCache.getContent("/notes/closed.md")).toBeNull();
+      expect(editorSaveCoordinator.hasPending(path)).toBe(false);
+      expect(editorSaveCoordinator.getPendingContent(failed)).toBe("keep");
+      for (const group of useEditorStore.getState().panelGroups) {
+        expect(group.tabs[0]).toMatchObject({
+          content: "index",
+          isDirty: false,
+        });
+        expect(group.tabs[1]).toMatchObject({ content: "keep", isDirty: true });
+      }
+    } finally {
+      unregister();
+    }
+  });
+
+  it("keeps a tracked document when rereading the restored version fails", async () => {
+    const path = "/notes/unreadable.md";
+    useEditorStore.setState({
+      panelGroups: [
+        {
+          id: "group",
+          activeTabId: "tab",
+          direction: "horizontal",
+          tabs: [createEditorTab("tab", path, "draft")],
+        },
+      ],
+    });
+    Object.defineProperty(window, "electronAPI", {
+      configurable: true,
+      value: { readFile: vi.fn().mockRejectedValue(new Error("read failed")) },
+    });
+    const result = await discardEditorFiles("/notes", ["unreadable.md"]);
+    expect(result.code).toBe(CodeResult.Fail);
+    expect(useEditorStore.getState().panelGroups[0].tabs[0]).toMatchObject({
+      content: "draft",
+      filePath: path,
     });
   });
 
@@ -465,10 +562,7 @@ describe("discardFileChanges", () => {
           conflicted: [],
         },
       }),
-      discardChanges: vi.fn().mockResolvedValue({
-        code: CodeResult.Success,
-      }),
-      loadTree: vi.fn().mockResolvedValue(undefined),
+      discardWorkingTreeFiles: vi.fn(discardEditorFiles),
     } as unknown as Parameters<typeof discardFileChanges>[2];
 
     editorSaveCoordinator.schedule("/notes/auth.md", "stale edit");
@@ -479,12 +573,12 @@ describe("discardFileChanges", () => {
       await vi.waitFor(() => {
         expect(electron.getGitStatus).toHaveBeenCalled();
       });
-      expect(electron.discardChanges).not.toHaveBeenCalled();
+      expect(discard).not.toHaveBeenCalled();
 
       finishWrite?.();
       await Promise.all([flushPromise, discardPromise]);
 
-      expect(electron.discardChanges).toHaveBeenCalledWith("/notes", "auth.md");
+      expect(discard).toHaveBeenCalledWith("/notes", ["auth.md"]);
     } finally {
       finishWrite?.();
       await flushPromise;

@@ -1,13 +1,20 @@
-import { useElectron } from "@/hooks/use-electron";
+import type { useElectron } from "@/hooks/use-electron";
 import { useEditorStore } from "@/store/editor.store";
 import { useTreeStore } from "@/store/tree.store";
-import { CodeResult } from "@/types";
+import {
+  CodeResult,
+  type ApiResponse,
+  type GitDiscardResult,
+} from "@shared/types";
+import { gitDocumentKey } from "./git-working-tree";
 import { areDiffContentsEqual } from "@/features/diff/lib/diff-content";
 import { notifyGitStatusChange } from "@/features/git/lib/git-status-change";
 import {
   editorCache,
   editorSaveCoordinator,
-  cancelEditorChange,
+  backgroundEditorSaveCoordinator,
+  flushEditorChange,
+  richDocumentSessionManager,
 } from "./editor-runtime";
 import { toGitRelativePath } from "./editor-git-actions";
 import { isImageFile } from "@shared/image-file";
@@ -28,26 +35,29 @@ export async function discardFileChanges(
   filePath: string,
   electron: Pick<
     ReturnType<typeof useElectron>,
-    "getGitStatus" | "getFileHeadContent" | "discardChanges" | "loadTree"
+    "getGitStatus" | "getFileHeadContent" | "discardWorkingTreeFiles"
   >,
   options: DiscardFileChangesOptions = {},
 ): Promise<DiscardFileChangesResult> {
   const relativePath = toGitRelativePath(repositoryRoot, filePath);
   const editorFilePath = toEditorFilePath(repositoryRoot, relativePath);
-  const editorState = useEditorStore.getState();
-  const editorPathKeys = new Set([editorFilePath]);
-  const matchingTabs = editorState.panelGroups.flatMap((group) =>
-    group.tabs.filter((tab) =>
-      matchesDiscardFile(tab.filePath, editorFilePath),
-    ),
-  );
+  const matchingTabs = useEditorStore
+    .getState()
+    .panelGroups.flatMap((group) =>
+      group.tabs.filter(
+        (tab) =>
+          tab.filePath &&
+          gitDocumentKey(tab.filePath) === gitDocumentKey(editorFilePath),
+      ),
+    );
   const hasEditorChange = matchingTabs.some((tab) => tab.isDirty);
 
-  const statusResult = await electron.getGitStatus(repositoryRoot);
+  const statusResult = options.skipChangeCheck
+    ? undefined
+    : await electron.getGitStatus(repositoryRoot);
   if (
-    !options.skipChangeCheck &&
     !hasEditorChange &&
-    statusResult.code === CodeResult.Success &&
+    statusResult?.code === CodeResult.Success &&
     statusResult.data &&
     !hasDiscardableFileChange(statusResult.data, relativePath)
   ) {
@@ -69,75 +79,134 @@ export async function discardFileChanges(
     }
   }
 
-  // 取消所有匹配标签的编辑器变更与待保存任务，避免恢复后被旧内容覆盖。
-  for (const group of editorState.panelGroups) {
-    for (const tab of group.tabs) {
-      if (matchesDiscardFile(tab.filePath, editorFilePath)) {
-        cancelEditorChange(group.id, tab.id);
-        if (tab.filePath) {
-          editorPathKeys.add(tab.filePath);
-        }
-      }
-    }
-  }
-  await Promise.all(
-    [...editorPathKeys].map((path) =>
-      editorSaveCoordinator.cancelAndWait(path),
-    ),
-  );
-
-  const result = await electron.discardChanges(repositoryRoot, relativePath);
-  if (result.code !== CodeResult.Success) {
-    return { success: false };
-  }
+  const result = await electron.discardWorkingTreeFiles(repositoryRoot, [
+    relativePath,
+  ]);
+  if (result.code !== CodeResult.Success) return { success: false };
   notifyGitStatusChange(repositoryRoot);
+  return { success: true };
+}
 
-  // 图片恢复只更新文件树，不能将二进制文件按文本写入编辑器缓存。
-  if (isImageFile(editorFilePath)) {
-    await electron.loadTree(repositoryRoot);
-    return { success: true };
+// 面板、工具栏与差异窗口共享同一套保存保护。文件只按明确的 Git 删除结果关闭，读取失败保留原标签。
+export async function discardEditorFiles(
+  root: string,
+  files: string[],
+): Promise<ApiResponse<GitDiscardResult>> {
+  const isCurrent = () => useTreeStore.getState().treeRoot?.key === root;
+  const abort = {
+    code: CodeResult.Fail,
+    message: "文档或工作区正在变化，已取消放弃更改",
+  };
+  if (!isCurrent()) return abort;
+
+  const paths = new Map<string, Set<string>>();
+  for (const file of files) {
+    const path = toEditorFilePath(root, file);
+    paths.set(gitDocumentKey(path), new Set([path]));
   }
-
-  editorSaveCoordinator.cancel(editorFilePath);
-  editorCache.delete(editorFilePath);
+  const edits: Array<() => Promise<void>> = [];
   for (const group of useEditorStore.getState().panelGroups) {
     for (const tab of group.tabs) {
-      if (matchesDiscardFile(tab.filePath, editorFilePath) && tab.filePath) {
-        editorSaveCoordinator.cancel(tab.filePath);
-        editorCache.delete(tab.filePath);
-      }
+      if (!tab.filePath) continue;
+      const aliases = paths.get(gitDocumentKey(tab.filePath));
+      if (!aliases) continue;
+      if (tab.pendingFilePath) return abort;
+      aliases.add(tab.filePath);
+      edits.push(() => flushEditorChange(group.id, tab.id));
     }
   }
-
   try {
-    const content = await window.electronAPI.readFile(editorFilePath);
-    editorCache.setContent(editorFilePath, content);
-
-    const latest = useEditorStore.getState();
-    for (const group of latest.panelGroups) {
-      for (const tab of group.tabs) {
-        if (matchesDiscardFile(tab.filePath, editorFilePath)) {
-          const tabFilePath = tab.filePath ?? editorFilePath;
-          editorCache.setContent(tabFilePath, content);
-          latest.completeTabLoad(group.id, tab.id, tabFilePath, content);
-        }
-      }
+    // 先等待富文本和分栏合并落入保存队列，不能只取消尚未启动的定时器。
+    await Promise.all(edits.map((flush) => flush()));
+    for (const path of backgroundEditorSaveCoordinator.getPendingPaths()) {
+      if (
+        paths.has(gitDocumentKey(path)) &&
+        !(await backgroundEditorSaveCoordinator.flush(path))
+      )
+        return abort;
     }
-    useTreeStore.getState().updateNodeContent(editorFilePath, content);
   } catch {
-    // 未跟踪文件会被 Git 操作删除，此时将相关标签恢复为空白状态。
-    const latest = useEditorStore.getState();
-    for (const group of latest.panelGroups) {
-      for (const tab of group.tabs) {
-        if (matchesDiscardFile(tab.filePath, editorFilePath)) {
-          latest.resetTab(group.id, tab.id);
+    return abort;
+  }
+  for (const path of editorSaveCoordinator.getPendingPaths()) {
+    paths.get(gitDocumentKey(path))?.add(path);
+  }
+  const allPaths = [...paths.values()].flatMap((aliases) => [...aliases]);
+  const paused = await editorSaveCoordinator.pauseForDiscard(allPaths);
+  if (!paused) return abort;
+  const discarded = new Set<string>();
+  const hasNewerEdit = (path: string) =>
+    paused.hasNewerEdit(path) ||
+    richDocumentSessionManager.getRuntime(path)?.hasPendingDocumentChange?.();
+  try {
+    if (!isCurrent() || allPaths.some(hasNewerEdit)) return abort;
+    const result = await window.gitAPI.discardWorkingTreeFiles(root, files);
+    if (!result.data) return result;
+    const { restored, deleted } = result.data;
+    const deletedKeys = new Set(
+      deleted.map((file) => gitDocumentKey(toEditorFilePath(root, file))),
+    );
+    let failedReads = 0;
+    for (const file of [...restored, ...deleted]) {
+      const path = toEditorFilePath(root, file);
+      const key = gitDocumentKey(path);
+      const aliases = paths.get(key);
+      if (!aliases) continue;
+      for (const alias of aliases) {
+        discarded.add(alias);
+        editorCache.delete(alias);
+      }
+      if (!isCurrent() || isImageFile(path)) continue;
+      const matching = () =>
+        useEditorStore
+          .getState()
+          .panelGroups.flatMap((group) =>
+            group.tabs
+              .filter(
+                (tab) =>
+                  tab.filePath &&
+                  !tab.pendingFilePath &&
+                  gitDocumentKey(tab.filePath) === key,
+              )
+              .map((tab) => ({ groupId: group.id, tab })),
+          );
+      if (!matching().length) continue;
+
+      let content: string | null = null;
+      if (!deletedKeys.has(key)) {
+        try {
+          content = await window.electronAPI.readFile(path);
+        } catch {
+          failedReads++;
+          continue;
         }
       }
+      if (!isCurrent() || [...aliases].some(hasNewerEdit)) continue;
+      const latest = useEditorStore.getState();
+      richDocumentSessionManager.discardPendingChange(path);
+      for (const { groupId, tab } of matching()) {
+        if (!tab.filePath) continue;
+        if (content === null) latest.resetTab(groupId, tab.id);
+        else {
+          editorCache.setContent(tab.filePath, content);
+          latest.completeTabLoad(groupId, tab.id, tab.filePath, content);
+        }
+      }
+      if (content !== null)
+        useTreeStore.getState().updateNodeContent(path, content);
     }
+    return failedReads
+      ? {
+          ...result,
+          code: CodeResult.Fail,
+          message: `${result.message ?? "操作已完成"}，另有 ${failedReads} 个文件未能重新读取，已保留标签内容`,
+        }
+      : result;
+  } catch {
+    return { code: CodeResult.Fail, message: "放弃更改失败" };
+  } finally {
+    paused.release(discarded);
   }
-
-  await electron.loadTree(repositoryRoot);
-  return { success: true };
 }
 
 function hasDiscardableFileChange(
@@ -186,21 +255,4 @@ function toEditorFilePath(
     .replace(/[/\\]/g, separator)
     .replace(/^[/\\]+/, "");
   return `${normalizedRoot}${separator}${normalizedRelative}`;
-}
-
-function matchesDiscardFile(
-  candidatePath: string | null,
-  editorFilePath: string,
-): boolean {
-  if (candidatePath === null) return false;
-
-  const normalizedCandidate = candidatePath.replace(/\\/g, "/");
-  const normalizedEditorPath = editorFilePath.replace(/\\/g, "/");
-  if (/^(?:[a-z]:|\/\/)/i.test(normalizedEditorPath)) {
-    return (
-      normalizedCandidate.toLocaleLowerCase() ===
-      normalizedEditorPath.toLocaleLowerCase()
-    );
-  }
-  return normalizedCandidate === normalizedEditorPath;
 }

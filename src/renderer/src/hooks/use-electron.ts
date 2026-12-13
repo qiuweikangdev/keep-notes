@@ -21,6 +21,7 @@ import {
   flushEditorChange,
   richDocumentSessionManager,
 } from "@/features/editor/lib/editor-runtime";
+import { discardEditorFiles } from "@/features/editor/lib/discard-file-changes";
 import { editorNavigationPaintCoordinator } from "@/features/editor/lib/editor-performance";
 import { scheduleAfterEditorPaint } from "@/features/editor/lib/editor-large-document";
 import { selectFileOpenTabId } from "@/features/editor/lib/editor-tab-opening";
@@ -781,10 +782,7 @@ export function useElectron() {
 
   const discardWorkingTreeFiles = useCallback(
     async (dirPath: string, files: string[]) => {
-      const result = await window.gitAPI.discardWorkingTreeFiles(
-        dirPath,
-        files,
-      );
+      const result = await discardEditorFiles(dirPath, files);
       if (result.data) {
         const { restored, deleted } = result.data;
         await refreshCurrentWorkspace(

@@ -60,10 +60,9 @@ export function useEditorTabActions({
   const updateContent = useDiffStore((state) => state.updateContent);
   const {
     detectGitRepo,
-    discardChanges,
+    discardWorkingTreeFiles,
     getFileHeadContent,
     getGitStatus,
-    loadTree,
     openInExplorer,
   } = useElectron();
   const [isGitRepo, setIsGitRepo] = useState(false);
@@ -239,21 +238,19 @@ export function useEditorTabActions({
       repositoryRoot,
       currentTab.filePath,
       {
-        discardChanges,
+        discardWorkingTreeFiles,
         getFileHeadContent,
         getGitStatus,
-        loadTree,
       },
     );
     if (result.noChanges) {
       showNoDiffChangesToast();
     }
   }, [
-    discardChanges,
+    discardWorkingTreeFiles,
     getFileHeadContent,
     getGitStatus,
     getTargetTab,
-    loadTree,
     repositoryRoot,
   ]);
 
