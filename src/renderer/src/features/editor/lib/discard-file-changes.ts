@@ -6,7 +6,6 @@ import {
   type ApiResponse,
   type GitDiscardResult,
 } from "@shared/types";
-import { gitDocumentKey } from "./git-working-tree";
 import { areDiffContentsEqual } from "@/features/diff/lib/diff-content";
 import { notifyGitStatusChange } from "@/features/git/lib/git-status-change";
 import {
@@ -16,7 +15,7 @@ import {
   flushEditorChange,
   richDocumentSessionManager,
 } from "./editor-runtime";
-import { toGitRelativePath } from "./editor-git-actions";
+import { gitDocumentKey, toGitRelativePath } from "./editor-git-actions";
 import { isImageFile } from "@shared/image-file";
 
 interface DiscardFileChangesResult {

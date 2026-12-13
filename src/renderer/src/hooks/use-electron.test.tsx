@@ -11,6 +11,7 @@ import {
 import type { RichDocumentRuntime } from "@/features/editor/lib/rich-document-session-manager";
 import { useEditorStore, type EditorMode } from "@/store/editor.store";
 import { useTreeStore } from "@/store/tree.store";
+import { GIT_STATUS_CHANGE_EVENT } from "@/features/git/lib/git-status-change";
 import { APP_TOAST_EVENT } from "@/lib/app-toast";
 import { useElectron } from "./use-electron";
 import { useImagePreviewStore } from "@/features/image-preview/store/image-preview.store";
@@ -229,6 +230,25 @@ describe("useElectron workspace tree loading", () => {
       await result.current.loadDirectory("/workspace/notes/docs");
     });
     readDirectory.mockClear();
+    const notify = vi.fn();
+    window.addEventListener(GIT_STATUS_CHANGE_EVENT, notify);
+    try {
+      for (const [rootPath, path] of [
+        ["/workspace/other", "/workspace/other/old.md"],
+        ["/workspace/notes", "/workspace/notes/.git/index"],
+        ["/workspace/notes", "/workspace/notes/touched.md"],
+      ]) {
+        workspaceChanged?.({
+          rootPath,
+          events: [{ path, eventType: "change" }],
+          hasUnknownPath: false,
+        });
+      }
+      expect(notify).toHaveBeenCalledOnce();
+      expect(readDirectory).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(GIT_STATUS_CHANGE_EVENT, notify);
+    }
 
     act(() => {
       workspaceChanged?.({

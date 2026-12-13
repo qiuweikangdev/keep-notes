@@ -28,6 +28,8 @@ import { selectFileOpenTabId } from "@/features/editor/lib/editor-tab-opening";
 import { normalizeRichDocumentPath } from "@/features/editor/lib/rich-document-surface-registry";
 import { findNodeByKey } from "@/features/file-tree/utils";
 import { getDirectoriesToRefresh } from "@/features/file-tree/tree-data";
+import { isGitWorkspaceFile } from "@/features/editor/lib/editor-git-actions";
+import { notifyGitStatusChange } from "@/features/git/lib/git-status-change";
 import { detectGitRepo } from "@/features/git/lib/detect-git-repo";
 import {
   selectAddRecentFolder,
@@ -278,6 +280,14 @@ function ensureWorkspaceChangeSubscription(): void {
 
   unsubscribeWorkspaceChanged = window.electronAPI.onWorkspaceChanged(
     (changeBatch) => {
+      // 文件内容变化不必重建目录，但需要通知已打开的 Git 面板。每批最多通知一次。
+      const { rootPath, events } = changeBatch;
+      if (
+        useTreeStore.getState().treeRoot?.key === rootPath &&
+        events.some(({ path }) => isGitWorkspaceFile(rootPath, path))
+      ) {
+        notifyGitStatusChange(rootPath);
+      }
       void refreshWorkspaceTree(changeBatch);
     },
   );
@@ -582,6 +592,9 @@ export function useElectron() {
     const { filePath } = useEditorStore.getState();
     if (filePath) {
       await window.electronAPI.writeFile(filePath, content);
+      const root = useTreeStore.getState().treeRoot?.key;
+      if (root && isGitWorkspaceFile(root, filePath))
+        notifyGitStatusChange(root);
     }
   }, []);
 

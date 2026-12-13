@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useEditorStore } from "@/store/editor.store";
+import { GIT_STATUS_CHANGE_EVENT } from "@/features/git/lib/git-status-change";
 import { useTreeStore } from "@/store/tree.store";
 import {
   backgroundEditorSaveCoordinator as background,
@@ -22,6 +23,29 @@ describe("flushGitWorkingTree", () => {
   afterEach(() => {
     background.cancelAll();
     for (const path of saves.getPendingPaths()) saves.cancel(path);
+  });
+
+  it("notifies Git only after a successful write inside the current workspace", async () => {
+    const notify = vi.fn();
+    window.addEventListener(GIT_STATUS_CHANGE_EVENT, notify);
+    try {
+      const path = "/notes/dirty.md";
+      saves.schedule(path, "new");
+      writeFile.mockRejectedValueOnce(new Error("failed"));
+      await saves.flush(path);
+      for (const ignored of ["/notes-copy/dirty.md", "/notes/.git/index"]) {
+        saves.schedule(ignored, "ignored");
+        await saves.flush(ignored);
+      }
+      expect(notify).not.toHaveBeenCalled();
+      await saves.flush(path);
+      expect(notify).toHaveBeenCalledOnce();
+      expect(notify.mock.calls[0][0].detail).toEqual({
+        repositoryRoot: "/notes",
+      });
+    } finally {
+      window.removeEventListener(GIT_STATUS_CHANGE_EVENT, notify);
+    }
   });
 
   it("serializes the editor before staging only the requested file", async () => {

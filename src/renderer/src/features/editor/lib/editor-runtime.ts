@@ -1,5 +1,7 @@
 import type { Block } from "@blocknote/core";
 
+import { notifyGitStatusChange } from "@/features/git/lib/git-status-change";
+import { isGitWorkspaceFile } from "./editor-git-actions";
 import { EditorCache } from "./editor-cache";
 import { EditorBackgroundSaveCoordinator } from "./editor-background-save-coordinator";
 import {
@@ -50,7 +52,10 @@ export const fileOpenController = createFileOpenController({
 export const editorSaveCoordinator = createEditorSaveCoordinator({
   write: async (path, content) => {
     await window.electronAPI.writeFile(path, content);
-    useTreeStore.getState().updateNodeContent(path, content);
+    const tree = useTreeStore.getState();
+    tree.updateNodeContent(path, content);
+    const root = tree.treeRoot?.key;
+    if (root && isGitWorkspaceFile(root, path)) notifyGitStatusChange(root);
   },
   onStateChange: (path, state, error) => {
     // 写盘队列只知道已序列化的版本，旧写入完成时不能清除实时文档的新编辑。

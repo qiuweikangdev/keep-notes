@@ -7,12 +7,7 @@ import {
   richDocumentSessionManager,
 } from "./editor-runtime";
 
-export function gitDocumentKey(path: string): string {
-  const normalized = path.replaceAll("\\", "/");
-  return /^(?:[a-z]:|\/\/)/i.test(normalized)
-    ? normalized.toLowerCase()
-    : normalized;
-}
+import { gitDocumentKey } from "./editor-git-actions";
 
 // 暂存只等待所选路径，切换分支和拉取则要覆盖仓库中已离开前台的文档。
 export async function flushGitWorkingTree(
