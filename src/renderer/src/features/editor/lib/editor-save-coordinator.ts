@@ -53,6 +53,10 @@ export class EditorSaveCoordinator {
     return revision;
   }
 
+  getPendingPaths(): string[] {
+    return [...this.pending.keys()];
+  }
+
   hasPending(path: string): boolean {
     return this.pending.has(path);
   }

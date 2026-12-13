@@ -43,6 +43,10 @@ export class EditorBackgroundSaveCoordinator {
     this.publish();
   }
 
+  getPendingPaths(): string[] {
+    return [...this.records.values()].map((record) => record.path);
+  }
+
   hasPending(path?: string): boolean {
     return path
       ? this.records.has(normalizeRichDocumentPath(path))

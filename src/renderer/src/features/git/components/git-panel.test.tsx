@@ -25,6 +25,7 @@ const render = (
   });
 
 const electronMocks = vi.hoisted(() => ({
+  flushGitWorkingTree: vi.fn(),
   detectGitRepo: vi.fn(),
   getBranches: vi.fn(),
   switchBranch: vi.fn(),
@@ -57,6 +58,10 @@ const diffStoreMock = vi.hoisted(() => ({
   openDiff: vi.fn(),
   closeDiff: vi.fn(),
   updateContent: vi.fn(),
+}));
+
+vi.mock("@/features/editor/lib/git-working-tree", () => ({
+  flushGitWorkingTree: electronMocks.flushGitWorkingTree,
 }));
 
 vi.mock("@/hooks/use-electron", () => ({
@@ -104,6 +109,7 @@ describe("GitPanel", () => {
     });
     treeStoreMock.treeRoot = { key: "/notes", title: "notes" };
     treeStoreMock.expandedKeys = new Set<string>();
+    electronMocks.flushGitWorkingTree.mockResolvedValue(true);
     electronMocks.detectGitRepo.mockResolvedValue({
       code: CodeResult.Success,
       data: { isGitRepo: true },
@@ -456,6 +462,7 @@ describe("GitPanel", () => {
         screen.getByRole("status", { name: "Git 操作进行中" }),
       ).toBeInTheDocument();
 
+      await waitFor(() => expect(operation).toHaveBeenCalledOnce());
       resolveOperation!({ code: CodeResult.Success });
 
       await waitFor(() => {
@@ -466,6 +473,32 @@ describe("GitPanel", () => {
       ).not.toBeInTheDocument();
     },
   );
+
+  it.each([
+    ["拉取", electronMocks.pullFromRemote],
+    ["提交", electronMocks.commitChanges],
+    ["提交并推送", electronMocks.commitChanges],
+  ])("stops %s when the editor cannot save", async (label, operation) => {
+    electronMocks.flushGitWorkingTree.mockResolvedValue(false);
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    await screen.findByText("changed.md");
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    await screen.findByText(/文档尚未保存/);
+    expect(operation).not.toHaveBeenCalled();
+    expect(electronMocks.pushToRemote).not.toHaveBeenCalled();
+  });
+
+  it("blocks staging a file when its pending write fails", async () => {
+    electronMocks.flushGitWorkingTree.mockResolvedValue(false);
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    await screen.findByText("changed.md");
+    fireEvent.click(screen.getAllByTitle("暂存更改")[0]);
+    await screen.findByText(/文档尚未保存/);
+    expect(electronMocks.flushGitWorkingTree).toHaveBeenCalledWith("/notes", [
+      "changed.md",
+    ]);
+    expect(electronMocks.addFilesToStaging).not.toHaveBeenCalled();
+  });
 
   it("loads file status while the independent branch request is still pending", async () => {
     let resolveBranches: (value: unknown) => void;
@@ -1320,6 +1353,7 @@ describe("GitPanel", () => {
         }),
       );
     });
+    expect(electronMocks.flushGitWorkingTree).not.toHaveBeenCalled();
   });
 
   it("stages only the visible changes when committing with unstaged changes included", async () => {

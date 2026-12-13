@@ -10,6 +10,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useElectron } from "@/hooks/use-electron";
+import { flushGitWorkingTree } from "@/features/editor/lib/git-working-tree";
 import { useTreeStore } from "@/store/tree.store";
 import { useEditorStore } from "@/store/editor.store";
 import { useDiffStore } from "@/store/diff.store";
@@ -673,6 +674,12 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
   }, []);
 
   // 切换文件暂存状态
+  const saveWorkingTree = useCallback(async (dir: string, files?: string[]) => {
+    if (await flushGitWorkingTree(dir, files)) return true;
+    showMessage("error", "文档尚未保存或工作区已切换，已取消 Git 操作");
+    return false;
+  }, []);
+
   const toggleFileStaging = useCallback(
     async (filePath: string, section: GitChangeSection) => {
       const dir = getCurrentDir();
@@ -687,6 +694,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
           }
         } else {
           // 添加到暂存区
+          if (!(await saveWorkingTree(dir, [filePath]))) return;
           const result = await addFilesToStaging(dir, [filePath]);
           if (result.code === CodeResult.Success) {
             await refreshGitStatus(dir);
@@ -696,7 +704,13 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
         showMessage("error", "操作失败");
       }
     },
-    [getCurrentDir, addFilesToStaging, unstageFiles, refreshGitStatus],
+    [
+      getCurrentDir,
+      addFilesToStaging,
+      unstageFiles,
+      refreshGitStatus,
+      saveWorkingTree,
+    ],
   );
 
   const handleSwitchBranch = useCallback(
@@ -710,6 +724,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
 
       try {
         setLoading(true);
+        if (!(await saveWorkingTree(dir))) return;
         const result = await switchBranch(dir, branchName);
         if (result.code === CodeResult.Success) {
           setCurrentBranch(branchName);
@@ -725,7 +740,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
         setLoading(false);
       }
     },
-    [getCurrentDir, currentBranch, switchBranch, loadGitInfo],
+    [getCurrentDir, currentBranch, switchBranch, loadGitInfo, saveWorkingTree],
   );
 
   const handleCreateBranch = useCallback(async () => {
@@ -735,6 +750,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
 
     try {
       setLoading(true);
+      if (!(await saveWorkingTree(dir))) return;
       const result = await createBranch(dir, newBranchName.trim());
       if (result.code === CodeResult.Success) {
         setCurrentBranch(newBranchName.trim());
@@ -750,7 +766,13 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
     } finally {
       setLoading(false);
     }
-  }, [getCurrentDir, createBranch, loadGitInfo, newBranchName]);
+  }, [
+    getCurrentDir,
+    createBranch,
+    loadGitInfo,
+    newBranchName,
+    saveWorkingTree,
+  ]);
 
   const handleCreateBranchDialogOpenChange = useCallback(
     (open: boolean) => {
@@ -864,6 +886,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
       setLoading(true);
       setActiveFooterOperation("pull");
       setOperationPhase("pull");
+      if (!(await saveWorkingTree(dir))) return;
       const result = await pullFromRemote(dir);
       if (result.code === CodeResult.Success) {
         showMessage("success", "拉取成功");
@@ -880,7 +903,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
       setOperationPhase(null);
       setLoading(false);
     }
-  }, [getCurrentDir, pullFromRemote, loadGitInfo, loadTree]);
+  }, [getCurrentDir, pullFromRemote, loadGitInfo, loadTree, saveWorkingTree]);
 
   const showMessage = (type: "success" | "error", text: string) => {
     setMessage({ type, text });
@@ -1128,6 +1151,9 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
           pushAfterCommit ? "commit-and-push" : "commit",
         );
         setOperationPhase("commit");
+        // 仅提交暂存区时不触碰工作区，避免把部分暂存的剩余改动带入提交。
+        if (includeUntracked && !(await saveWorkingTree(dir, allFilePaths)))
+          return;
         const options: GitCommitOptions = {
           message,
           // 本地提交成功后再启动推送，让失败重试只重试网络阶段。
@@ -1179,6 +1205,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
       commitMessage,
       includeUntracked,
       allFilePaths,
+      saveWorkingTree,
       commitChanges,
       pushToRemote,
       refreshGitStatus,
@@ -1219,6 +1246,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
           }
         } else {
           // 暂存所有文件
+          if (!(await saveWorkingTree(dir, files))) return;
           const result = await addFilesToStaging(dir, files);
           if (result.code === CodeResult.Success) {
             await refreshGitStatus(dir);
@@ -1232,6 +1260,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
       getCurrentDir,
       stagedFilePaths,
       unstagedFilePaths,
+      saveWorkingTree,
       addFilesToStaging,
       unstageFiles,
       refreshGitStatus,
@@ -1244,6 +1273,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
       if (!dir || files.length === 0) return;
 
       try {
+        if (!(await saveWorkingTree(dir, files))) return;
         const result = await addFilesToStaging(dir, files);
         if (result.code === CodeResult.Success) {
           await refreshGitStatus(dir);
@@ -1254,7 +1284,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
         showMessage("error", "暂存失败");
       }
     },
-    [addFilesToStaging, getCurrentDir, refreshGitStatus],
+    [addFilesToStaging, getCurrentDir, refreshGitStatus, saveWorkingTree],
   );
 
   const unstageSelectedFiles = useCallback(
