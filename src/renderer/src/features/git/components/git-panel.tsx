@@ -19,7 +19,6 @@ import { showNoDiffContentToast } from "@/features/diff/lib/diff-toast";
 import { areDiffContentsEqual } from "@/features/diff/lib/diff-content";
 import { CodeResult } from "@/types";
 import type {
-  GitStatus,
   GitBranch,
   GitCommitOptions,
   GitCommitChangedFile,
@@ -33,10 +32,7 @@ import { DialogResizeHandles } from "@/components/ui/dialog-resize-handles";
 import { useResizableDialog } from "@/hooks/use-resizable-dialog";
 import { buildGitStatusView } from "../lib/git-status-view";
 import type { GitFileTreeNode, GitStatusBadge } from "../lib/git-status-view";
-import {
-  GIT_STATUS_CHANGE_EVENT,
-  isGitStatusChangeDetail,
-} from "../lib/git-status-change";
+import { useGitStatus } from "../lib/use-git-status";
 import {
   GitBranch as GitBranchIcon,
   GitCommit,
@@ -343,7 +339,6 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
   const [isGitRepo, setIsGitRepo] = useState<boolean | null>(null);
   const [currentBranch, setCurrentBranch] = useState("");
   const [branches, setBranches] = useState<GitBranch[]>([]);
-  const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
   const [commitMessage, setCommitMessage] = useState("");
   const [includeUntracked, setIncludeUntracked] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -382,6 +377,8 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
   const updateContent = useDiffStore((state) => state.updateContent);
 
   const currentDir = treeRoot?.key || "";
+  const { gitStatus, refreshGitStatus, statusRefreshing, statusFailed } =
+    useGitStatus(isOpen ? currentDir : "", getGitStatus);
   const {
     history,
     selection,
@@ -410,7 +407,10 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
   const statusBranch = gitStatus?.current || currentBranch;
   // 首次推送失败的分支可能还没有上游，此时 ahead 为 0 也应允许手动重试。
   const retryPush = !!retryBranch && statusBranch === retryBranch;
-  const canPush = !loading && (retryPush || (gitStatus?.ahead ?? 0) > 0);
+  const canPush =
+    !loading &&
+    !statusRefreshing &&
+    (retryPush || (!statusFailed && (gitStatus?.ahead ?? 0) > 0));
   const isMainDialogOpen = isOpen && isGitRepo !== false;
   const { contentRef, dragHandleProps, resizeHandleProps } = useResizableDialog(
     {
@@ -425,7 +425,6 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     setCurrentBranch("");
     setRetryBranch("");
     setBranches([]);
-    setGitStatus(null);
     setCommitMessage("");
     setIncludeUntracked(true);
     setLoading(false);
@@ -446,23 +445,6 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     setExpandedDirs(new Set());
     closeDiff();
   }, [closeDiff]);
-
-  const refreshGitStatus = useCallback(
-    async (dir: string): Promise<void> => {
-      try {
-        const statusResult = await getGitStatus(dir);
-        if (statusResult?.code !== CodeResult.Success || !statusResult.data) {
-          return;
-        }
-
-        setGitStatus(statusResult.data);
-      } catch {
-        // 状态读取失败不应把已经成功的提交或推送误报为失败。
-        console.warn("[Git operation] 文件状态刷新失败");
-      }
-    },
-    [getGitStatus],
-  );
 
   const loadGitInfo = useCallback(async () => {
     const dir = getCurrentDir();
@@ -592,31 +574,6 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     document.addEventListener("pointerdown", handlePointerDown);
     return () => document.removeEventListener("pointerdown", handlePointerDown);
   }, [showBranchList, branchToDelete]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleGitStatusChange = (event: Event) => {
-      const detail = (event as CustomEvent<unknown>).detail;
-      if (
-        !isGitStatusChangeDetail(detail) ||
-        detail.repositoryRoot !== getCurrentDir()
-      ) {
-        return;
-      }
-
-      // 文件变化只影响状态，避免重复检测仓库及枚举分支，也避免重置操作中的 loading。
-      void refreshGitStatus(getCurrentDir());
-    };
-
-    window.addEventListener(GIT_STATUS_CHANGE_EVENT, handleGitStatusChange);
-    return () => {
-      window.removeEventListener(
-        GIT_STATUS_CHANGE_EVENT,
-        handleGitStatusChange,
-      );
-    };
-  }, [isOpen, getCurrentDir, refreshGitStatus]);
 
   const handleSwitchTab = (nextTab: GitPanelTab) => {
     if (nextTab !== activeTab) clearSelection();
@@ -1095,10 +1052,14 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     getFileTree,
   } = useMemo(() => buildGitStatusView(gitStatus), [gitStatus]);
   const isInitialGitInfoLoading =
-    (isGitInfoLoading || isGitRepo === null) && gitStatus === null;
-  const isRefreshingGitStatus = isGitInfoLoading && gitStatus !== null;
+    (isGitInfoLoading || statusRefreshing || isGitRepo === null) &&
+    gitStatus === null;
+  const isRefreshingGitStatus =
+    (isGitInfoLoading || statusRefreshing) && gitStatus !== null;
   const canCommit =
     !loading &&
+    !statusRefreshing &&
+    !statusFailed &&
     allFilePaths.length > 0 &&
     (includeUntracked || stagedFilePaths.length > 0);
 
@@ -2478,6 +2439,22 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
           )}
         </div>
 
+        {activeTab === "changes" && statusFailed && !statusRefreshing && (
+          <div
+            role="alert"
+            className="flex items-center justify-center gap-2 px-5 py-3 text-sm"
+          >
+            文件状态刷新失败
+            <button
+              type="button"
+              className="underline"
+              disabled={loading}
+              onClick={() => void refreshGitStatus(currentDir)}
+            >
+              重试
+            </button>
+          </div>
+        )}
         {/* 文件列表 - 可滚动区域 */}
         {activeTab === "changes" && isInitialGitInfoLoading && (
           <div
@@ -2497,8 +2474,10 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
               className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
               style={{ backgroundColor: "transparent" }}
             >
-              {renderFileSection("已暂存的更改", stagedFilePaths, "staged")}
-              {renderFileSection("更改", unstagedFilePaths, "unstaged")}
+              <div inert={loading || isRefreshingGitStatus || statusFailed}>
+                {renderFileSection("已暂存的更改", stagedFilePaths, "staged")}
+                {renderFileSection("更改", unstagedFilePaths, "unstaged")}
+              </div>
               {isRefreshingGitStatus ? (
                 <div
                   className="absolute inset-0 z-10 flex items-center justify-center bg-black/10"
@@ -2517,6 +2496,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
         {/* 无更改提示 */}
         {activeTab === "changes" &&
           !isInitialGitInfoLoading &&
+          !statusFailed &&
           allFilePaths.length === 0 && (
             <div
               className="flex min-h-0 flex-1 items-center justify-center py-6"

@@ -636,6 +636,20 @@ describe("GitPanel", () => {
     expect(electronMocks.commitChanges).toHaveBeenCalledOnce();
   });
 
+  it("retries a failed initial status instead of reporting a clean workspace", async () => {
+    electronMocks.getGitStatus.mockResolvedValueOnce({ code: CodeResult.Fail });
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "文件状态刷新失败",
+    );
+    expect(screen.queryByText("无更改")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "提交" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    await screen.findByText("changed.md");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(electronMocks.detectGitRepo).toHaveBeenCalledOnce();
+  });
+
   it("keeps push success visible when the following status refresh fails", async () => {
     render(<GitPanel isOpen onClose={vi.fn()} />);
     await screen.findByText("changed.md");
