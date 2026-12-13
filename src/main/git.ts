@@ -26,6 +26,7 @@ const GIT_REMOTE_TIMEOUT_MS = 120_000;
 
 interface GitInstanceOptions {
   remote?: boolean;
+  progress?: (event: { stage: string; progress: number }) => void;
 }
 
 // 获取 Git 实例
@@ -36,6 +37,7 @@ function getGitInstance(
   const git = simpleGit({
     baseDir,
     binary: "git",
+    ...(options.progress ? { progress: options.progress } : {}),
     // 仅为当前 Git 子进程关闭路径转义，避免读取状态时反复写入 .git/config。
     config: [
       "core.quotepath=false",
@@ -106,6 +108,7 @@ async function readGitFileContent(
 async function measureGitOperation<T>(
   phase: "stage" | "commit" | "push" | "status",
   operation: () => Promise<T>,
+  timings?: Record<string, number>,
 ): Promise<T> {
   const startedAt = performance.now();
   let success = false;
@@ -117,9 +120,49 @@ async function measureGitOperation<T>(
     // 只记录阶段和耗时，避免远程地址、文件名或凭据进入诊断日志。
     const durationMs = Math.round(performance.now() - startedAt);
     if (phase !== "status" || durationMs >= 1_000 || !success) {
-      console.info("[Git operation]", { phase, durationMs, success });
+      console.info("[Git operation]", {
+        phase,
+        durationMs,
+        success,
+        ...timings,
+      });
     }
   }
+}
+
+async function pushHead(dirPath: string): Promise<void> {
+  const timings: Record<string, number> = {};
+  await measureGitOperation(
+    "push",
+    async () => {
+      const start = performance.now();
+      const elapsed = () => Math.round(performance.now() - start);
+      const git = getGitInstance(dirPath, {
+        remote: true,
+        // simple-git 为管道输出开启 --progress，传输中的进度也会重置无输出超时。
+        progress: ({ stage, progress }) => {
+          if (
+            stage !== "counting" &&
+            stage !== "compressing" &&
+            stage !== "writing"
+          )
+            return;
+          const ms = elapsed();
+          timings.firstProgressMs ??= ms;
+          if (progress === 100) timings[stage + "DoneMs"] = ms;
+        },
+      });
+      try {
+        // 直接推送 HEAD。无进度输出时仅记录总时长，不将等待归因于网络。
+        await git.raw(["push", "origin", "HEAD"]);
+      } finally {
+        if (timings.writingDoneMs !== undefined) {
+          timings.afterWritingMs = elapsed() - timings.writingDoneMs;
+        }
+      }
+    },
+    timings,
+  );
 }
 
 const getGitErrorMessage = (e: unknown) =>
@@ -447,14 +490,7 @@ export async function commit(
 
     // 如果需要推送
     if (options.push) {
-      // 直接推送当前 HEAD，与命令行 `git push origin HEAD` 保持一致，避免额外查询分支及 simple-git 的附加参数。
-      await measureGitOperation("push", async () =>
-        getGitInstance(dirPath, { remote: true }).raw([
-          "push",
-          "origin",
-          "HEAD",
-        ]),
-      );
+      await pushHead(dirPath);
     }
 
     return {
@@ -477,11 +513,7 @@ export async function commit(
 // 推送到远程
 export async function push(dirPath: string): Promise<GitOperationResponse> {
   try {
-    const git = getGitInstance(dirPath, { remote: true });
-    // 直接推送当前 HEAD，与用户在终端验证过的快速路径一致。
-    await measureGitOperation("push", async () =>
-      git.raw(["push", "origin", "HEAD"]),
-    );
+    await pushHead(dirPath);
     return {
       code: CodeResult.Success,
       message: "推送成功",
@@ -882,7 +914,7 @@ export async function upload(
     await git.addConfig("user.email", gitConfig.email);
     await git.add(".");
     await git.commit(commitMessage);
-    await git.raw(["push", "origin", "HEAD"]);
+    await pushHead(gitConfig.localPath);
 
     return {
       code: CodeResult.Success,

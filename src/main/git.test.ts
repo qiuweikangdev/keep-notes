@@ -224,6 +224,34 @@ describe("git working tree operations", () => {
     expect(result.code).toBe(CodeResult.Success);
   });
 
+  it("records only bounded push stage timings and never hook output", async () => {
+    const log = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      gitMocks.raw.mockImplementationOnce(async () => {
+        const { progress } = gitMocks.simpleGit.mock.calls[0][0];
+        progress({ stage: "untrusted-text", progress: 10 });
+        progress({ stage: "counting", progress: 100 });
+        progress({ stage: "writing", progress: 100 });
+      });
+      expect((await push("/notes")).code).toBe(CodeResult.Success);
+      expect(log).toHaveBeenCalledWith(
+        "[Git operation]",
+        expect.objectContaining({
+          phase: "push",
+          success: true,
+          durationMs: expect.any(Number),
+          firstProgressMs: expect.any(Number),
+          countingDoneMs: expect.any(Number),
+          writingDoneMs: expect.any(Number),
+          afterWritingMs: expect.any(Number),
+        }),
+      );
+      expect(JSON.stringify(log.mock.calls)).not.toContain("untrusted-text");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("preserves the inherited environment needed by proxies and SSH authentication", async () => {
     vi.stubEnv("HTTPS_PROXY", "http://proxy.invalid:8080");
     vi.stubEnv("SSH_AUTH_SOCK", "/tmp/keep-notes-test-agent.sock");
