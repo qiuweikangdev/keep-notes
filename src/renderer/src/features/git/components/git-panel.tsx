@@ -31,11 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { DialogResizeHandles } from "@/components/ui/dialog-resize-handles";
 import { useResizableDialog } from "@/hooks/use-resizable-dialog";
-import {
-  buildGitFileTree,
-  getGitStatusBadge,
-  getVisibleGitFilePaths,
-} from "../lib/git-status-view";
+import { buildGitStatusView } from "../lib/git-status-view";
 import type { GitFileTreeNode, GitStatusBadge } from "../lib/git-status-view";
 import {
   GIT_STATUS_CHANGE_EVENT,
@@ -368,7 +364,6 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     type: "success" | "error";
     text: string;
   } | null>(null);
-  const [stagedFiles, setStagedFiles] = useState<Set<string>>(new Set());
   const [confirmDialog, setConfirmDialog] = useState<{
     open: boolean;
     filePath: string;
@@ -438,7 +433,6 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     setBranchNameDraft("");
     setBranchToDelete("");
     setMessage(null);
-    setStagedFiles(new Set());
     setConfirmDialog({ open: false, filePath: "" });
     setTreeView(false);
     setActiveTab("changes");
@@ -456,7 +450,6 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
         }
 
         setGitStatus(statusResult.data);
-        setStagedFiles(new Set(statusResult.data.staged));
       } catch {
         // 状态读取失败不应把已经成功的提交或推送误报为失败。
         console.warn("[Git operation] 文件状态刷新失败");
@@ -1083,74 +1076,23 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     setConfirmDialog({ open: true, filePath });
   }, []);
 
-  const allFiles = useMemo(() => {
-    if (!gitStatus) return [];
-
-    return getVisibleGitFilePaths(gitStatus).map((path) => ({
-      path,
-      badge: getGitStatusBadge(gitStatus, path),
-    }));
-  }, [gitStatus]);
-  const allFilePaths = useMemo(
-    () => allFiles.map((file) => file.path),
-    [allFiles],
-  );
-  const stagedFilePathSet = useMemo(
-    () => new Set(Array.from(stagedFiles).map(normalizePanelGitPath)),
-    [stagedFiles],
-  );
-  const isFileStaged = useCallback(
-    (filePath: string) =>
-      stagedFilePathSet.has(normalizePanelGitPath(filePath)),
-    [stagedFilePathSet],
-  );
-  const stagedFilePaths = useMemo(
-    () => allFilePaths.filter((path) => isFileStaged(path)),
-    [allFilePaths, isFileStaged],
-  );
-  const partiallyStagedFilePathSet = useMemo(() => {
-    if (!gitStatus) return new Set<string>();
-
-    // Git 短状态的两列分别表示暂存区和工作区；两列都有状态时，同一文件需要在两个分组中同时展示。
-    return new Set(
-      gitStatus.files
-        .filter(
-          (file) =>
-            ![" ", "?", "!"].includes(file.index) &&
-            ![" ", "!"].includes(file.working_dir),
-        )
-        .map((file) => normalizePanelGitPath(file.path)),
-    );
-  }, [gitStatus]);
-  const unstagedFilePaths = useMemo(
-    () =>
-      allFilePaths.filter(
-        (path) =>
-          !isFileStaged(path) ||
-          partiallyStagedFilePathSet.has(normalizePanelGitPath(path)),
-      ),
-    [allFilePaths, isFileStaged, partiallyStagedFilePathSet],
-  );
+  const {
+    allFilePaths,
+    stagedFilePaths,
+    unstagedFilePaths,
+    fileBadgeMap,
+    rawStatusByPath,
+    modifiedCount,
+    addedCount,
+    deletedCount,
+    getFileTree,
+  } = useMemo(() => buildGitStatusView(gitStatus), [gitStatus]);
   const isInitialGitInfoLoading =
     (isGitInfoLoading || isGitRepo === null) && gitStatus === null;
   const isRefreshingGitStatus = isGitInfoLoading && gitStatus !== null;
-  const modifiedCount =
-    allFiles.filter((file) => file.badge?.kind === "modified").length || 0;
-  const addedCount =
-    allFiles.filter((file) => file.badge?.kind === "added").length || 0;
-  const deletedCount =
-    allFiles.filter((file) => file.badge?.kind === "deleted").length || 0;
-  const fileBadgeMap = useMemo(() => {
-    const badgeMap = new Map<string, GitStatusBadge | null>();
-    allFiles.forEach((file) => {
-      badgeMap.set(file.path, file.badge);
-      badgeMap.set(normalizePanelGitPath(file.path), file.badge);
-    });
-    return badgeMap;
-  }, [allFiles]);
   const canCommit =
     !loading &&
-    allFiles.length > 0 &&
+    allFilePaths.length > 0 &&
     (includeUntracked || stagedFilePaths.length > 0);
 
   const handleCommit = useCallback(
@@ -1474,9 +1416,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     const badge = fileBadgeMap.get(filePath);
     const normalizedPath = normalizePanelGitPath(filePath);
     const isStagedSection = variant === "staged";
-    const rawStatus = gitStatus?.files.find(
-      (file) => normalizePanelGitPath(file.path) === normalizedPath,
-    );
+    const rawStatus = rawStatusByPath.get(normalizedPath);
     const sectionStatus =
       variant === "staged" ? rawStatus?.index : rawStatus?.working_dir;
     const isDeleted =
@@ -1712,9 +1652,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
         </div>
         {isExpanded
           ? treeView
-            ? buildGitFileTree(files).map((node) =>
-                renderTreeNode(node, variant),
-              )
+            ? getFileTree(variant).map((node) => renderTreeNode(node, variant))
             : files.map((filePath) =>
                 renderFileRow(filePath, filePath, variant),
               )
@@ -2550,7 +2488,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
 
         {activeTab === "changes" &&
           !isInitialGitInfoLoading &&
-          allFiles.length > 0 && (
+          allFilePaths.length > 0 && (
             <div
               className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
               style={{ backgroundColor: "transparent" }}
@@ -2575,7 +2513,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
         {/* 无更改提示 */}
         {activeTab === "changes" &&
           !isInitialGitInfoLoading &&
-          allFiles.length === 0 && (
+          allFilePaths.length === 0 && (
             <div
               className="flex min-h-0 flex-1 items-center justify-center py-6"
               style={{ color: "var(--text-muted)" }}
