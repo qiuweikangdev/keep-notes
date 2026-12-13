@@ -22,7 +22,7 @@ const dialogRootStateMock = vi.hoisted(() => ({
 }));
 const diffStateMock = vi.hoisted(() => ({
   isOpen: true,
-  source: "worktree" as "worktree" | "history",
+  source: "worktree" as "worktree" | "staged" | "history",
   oldContent: "# old",
   newContent: "# new",
 }));
@@ -173,7 +173,7 @@ vi.mock("@/store/diff.store", () => {
         oldContent: string;
         newContent: string;
         filePath: string;
-        source: "worktree" | "history";
+        source: "worktree" | "staged" | "history";
         closeDiff: typeof closeDiff;
       }) => unknown,
     ) =>
@@ -322,6 +322,14 @@ describe("HomePage", () => {
     expect(
       document.querySelectorAll("[data-dialog-resize-handle]"),
     ).toHaveLength(8);
+  });
+
+  it("does not offer to discard hidden worktree edits from an index diff", () => {
+    diffStateMock.source = "staged";
+    render(<HomePage />);
+    expect(
+      screen.queryByRole("button", { name: "放弃当前文件更改" }),
+    ).not.toBeInTheDocument();
   });
 
   it("hides mutable actions for history diff popups", () => {

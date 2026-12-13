@@ -377,7 +377,7 @@ function HomePageContent() {
         newTitle={newTitle}
         filePath={filePath}
         repositoryRoot={repositoryRoot}
-        showMutableActions={diffSource !== "history"}
+        showMutableActions={diffSource === "worktree"}
         onDiscard={handleRequestDiscard}
       />
 
