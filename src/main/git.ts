@@ -211,18 +211,12 @@ const readCommitFileContent = async (
   ref: string,
   filePath: string,
 ) => {
-  if (getImageMimeType(filePath)) {
-    return readGitFileContent(
-      git,
-      `${ref}:${normalizeGitPath(filePath)}`,
-      filePath,
-    );
-  }
-  try {
-    return await git.raw(["show", `${ref}:${normalizeGitPath(filePath)}`]);
-  } catch {
-    return "";
-  }
+  // 新增或删除的空侧由调用处明确判断，其他版本读取失败不能伪装成空文件。
+  return readGitFileContent(
+    git,
+    `${ref}:${normalizeGitPath(filePath)}`,
+    filePath,
+  );
 };
 
 // 检测是否为 Git 仓库
@@ -783,7 +777,10 @@ export async function getCommitFileContent(
   } catch (e: unknown) {
     return {
       code: CodeResult.Fail,
-      message: getGitErrorMessage(e),
+      message:
+        e instanceof GitImagePreviewError
+          ? e.message
+          : "读取提交文件版本失败，请重新加载历史。",
     };
   }
 }

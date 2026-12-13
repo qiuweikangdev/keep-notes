@@ -42,6 +42,12 @@ it("preserves binary image bytes across HEAD, INDEX, additions, deletions and hi
     await git(["add", "."]);
     await git(["commit", "-m", "test: add image"]);
     const addedHash = (await git(["rev-parse", "HEAD"])).stdout.trim();
+    expect(
+      await getCommitFileContent(root, addedHash, "missing.md", "A"),
+    ).toEqual({
+      code: CodeResult.Fail,
+      message: "读取提交文件版本失败，请重新加载历史。",
+    });
     expect(await getFileHeadContent(root, "attachments/image.png")).toEqual({
       code: CodeResult.Success,
       data: url(first),
