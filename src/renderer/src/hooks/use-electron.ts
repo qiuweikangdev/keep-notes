@@ -779,6 +779,24 @@ export function useElectron() {
     [],
   );
 
+  const discardWorkingTreeFiles = useCallback(
+    async (dirPath: string, files: string[]) => {
+      const result = await window.gitAPI.discardWorkingTreeFiles(
+        dirPath,
+        files,
+      );
+      if (result.data) {
+        const { restored, deleted } = result.data;
+        await refreshCurrentWorkspace(
+          dirPath,
+          [...restored, ...deleted].map((file) => dirPath + "/" + file),
+        );
+      }
+      return result;
+    },
+    [],
+  );
+
   // 放弃更改
   const discardChanges = useCallback(
     async (dirPath: string, filePath: string) => {
@@ -866,6 +884,7 @@ export function useElectron() {
     getFileDiff,
     getFileHeadContent,
     discardChanges,
+    discardWorkingTreeFiles,
     openGitFile,
     getCommitHistory,
     getCommitDetail,

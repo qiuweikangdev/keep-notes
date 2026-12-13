@@ -9,6 +9,7 @@ import type {
   ApiResponse,
   GitConfig,
   GitStatus,
+  GitDiscardResult,
   GitBranch,
   GitCommitOptions,
   GitOperationResponse,
@@ -810,38 +811,84 @@ export async function getFileHeadContent(
 }
 
 // 放弃更改
+export async function discardWorkingTreeFiles(
+  dirPath: string,
+  files: string[],
+): Promise<ApiResponse<GitDiscardResult>> {
+  try {
+    const paths = [...new Set(files.map(normalizeGitPath))];
+    if (
+      !paths.length ||
+      paths.some(
+        (file) =>
+          /^(?:[a-z]:|\/)/i.test(file) ||
+          file
+            .split("/")
+            .some((part) => !part || part === "." || part === ".."),
+      )
+    ) {
+      return { code: CodeResult.Fail, message: "无法放弃无效的文件路径" };
+    }
+    const git = getGitInstance(dirPath);
+    const status = await git.status();
+    const untracked = new Set(status.not_added.map(normalizeGitPath));
+    const result: GitDiscardResult = { restored: [], deleted: [], failed: [] };
+    const tracked: string[] = [];
+    // 未跟踪文件单独删除。其余只从暂存区恢复工作区，不影响已暂存的改动。
+    for (const file of paths) {
+      if (!untracked.has(file)) {
+        tracked.push(file);
+        continue;
+      }
+      try {
+        await fs.unlink(path.join(dirPath, file));
+        result.deleted.push(file);
+      } catch {
+        result.failed.push(file);
+      }
+    }
+
+    const restore = async (batch: string[]) => {
+      try {
+        // 文件名中的通配符或路径规格前缀不能扩大用户选择的范围。
+        await git.checkout([
+          "--",
+          ...batch.map((file) =>
+            /^:|[*?[]/.test(file) ? ":(literal)" + file : file,
+          ),
+        ]);
+        result.restored.push(...batch);
+      } catch {
+        if (batch.length === 1) result.failed.push(batch[0]);
+        else {
+          const middle = Math.floor(batch.length / 2);
+          await restore(batch.slice(0, middle));
+          await restore(batch.slice(middle));
+        }
+      }
+    };
+    for (let i = 0; i < tracked.length; i += 100) {
+      await restore(tracked.slice(i, i + 100));
+    }
+    const failures = result.failed.length;
+    return {
+      code: failures ? CodeResult.Fail : CodeResult.Success,
+      message: failures
+        ? `已放弃 ${paths.length - failures}/${paths.length} 个文件的更改，${failures} 个失败`
+        : "已放弃工作区更改",
+      data: result,
+    };
+  } catch {
+    return { code: CodeResult.Fail, message: "读取工作区状态失败，未放弃更改" };
+  }
+}
+
 export async function discardChanges(
   dirPath: string,
   filePath: string,
 ): Promise<ApiResponse> {
-  try {
-    const git = getGitInstance(dirPath);
-    const status = await git.status();
-    const gitPath = normalizeGitPath(filePath);
-
-    const isUntracked = status.not_added.some(
-      (path) => normalizeGitPath(path) === gitPath,
-    );
-
-    if (isUntracked) {
-      // 未跟踪的文件直接删除
-      const fullPath = path.join(dirPath, gitPath);
-      await fs.unlink(fullPath);
-    } else {
-      // 仅用暂存区版本恢复工作区，保留同一文件已经暂存的内容。
-      await git.checkout(["--", gitPath]);
-    }
-
-    return {
-      code: CodeResult.Success,
-      message: "已放弃工作区更改",
-    };
-  } catch (e: any) {
-    return {
-      code: CodeResult.Fail,
-      message: e.toString(),
-    };
-  }
+  const { code, message } = await discardWorkingTreeFiles(dirPath, [filePath]);
+  return { code, message };
 }
 
 // 打开文件

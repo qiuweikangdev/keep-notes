@@ -4,6 +4,7 @@ import type {
   ApiResponse,
   GitConfig,
   GitStatus,
+  GitDiscardResult,
   GitBranch,
   GitCommitOptions,
   GitOperationResponse,
@@ -148,6 +149,16 @@ export const gitApi = {
       source,
     );
   },
+
+  discardWorkingTreeFiles: (
+    dirPath: string,
+    files: string[],
+  ): Promise<ApiResponse<GitDiscardResult>> =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.GIT.DISCARD_WORKING_TREE_FILES,
+      dirPath,
+      files,
+    ),
 
   // 放弃更改
   discardChanges: (dirPath: string, filePath: string): Promise<ApiResponse> => {

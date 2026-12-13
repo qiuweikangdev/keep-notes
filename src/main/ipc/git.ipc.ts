@@ -19,6 +19,7 @@ import {
   getFileDiff,
   getFileHeadContent,
   discardChanges,
+  discardWorkingTreeFiles,
   openFile,
   getCommitHistory,
   getCommitDetail,
@@ -151,6 +152,12 @@ export function registerGitIpc(): void {
     ) => {
       return getFileHeadContent(dirPath, filePath, source);
     },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.GIT.DISCARD_WORKING_TREE_FILES,
+    async (_, dirPath: string, files: string[]) =>
+      discardWorkingTreeFiles(dirPath, files),
   );
 
   // 放弃更改

@@ -4,6 +4,7 @@ import type {
   TreeInfo,
   TreeNode,
   GitStatus,
+  GitDiscardResult,
   GitBranch,
   GitCommitOptions,
   GitOperationResponse,
@@ -268,6 +269,10 @@ export interface GitAPI {
     filePath: string,
     source?: GitFileContentSource,
   ) => Promise<GitFileContentResponse>;
+  discardWorkingTreeFiles: (
+    dirPath: string,
+    files: string[],
+  ) => Promise<ApiResponse<GitDiscardResult>>;
   discardChanges: (dirPath: string, filePath: string) => Promise<ApiResponse>;
   openFile: (dirPath: string, filePath: string) => Promise<ApiResponse<string>>;
   getCommitHistory: (

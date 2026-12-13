@@ -5,6 +5,7 @@ import {
   commit,
   deleteBranch,
   discardChanges,
+  discardWorkingTreeFiles,
   getFileHeadContent,
   push,
   renameBranch,
@@ -147,6 +148,40 @@ describe("git working tree operations", () => {
       env: gitMocks.env,
       raw: gitMocks.raw,
       status: gitMocks.status,
+    });
+  });
+
+  it("uses one status scan and one checkout for a batch of tracked files", async () => {
+    gitMocks.status.mockResolvedValue({ not_added: [] });
+    const result = await discardWorkingTreeFiles("/notes", [
+      "a.md",
+      "b.md",
+      "a.md",
+      "*.md",
+    ]);
+    expect(result.code).toBe(CodeResult.Success);
+    expect(gitMocks.status).toHaveBeenCalledOnce();
+    expect(gitMocks.checkout).toHaveBeenCalledExactlyOnceWith([
+      "--",
+      "a.md",
+      "b.md",
+      ":(literal)*.md",
+    ]);
+  });
+
+  it("keeps per-file failures and never unstages partially staged paths", async () => {
+    gitMocks.status.mockResolvedValue({ not_added: [], staged: ["a.md"] });
+    gitMocks.checkout.mockImplementation(async (args: string[]) => {
+      if (args.includes("blocked.md")) throw new Error("locked");
+    });
+    const result = await discardWorkingTreeFiles("/notes", [
+      "a.md",
+      "blocked.md",
+    ]);
+    expect(gitMocks.status).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({
+      code: CodeResult.Fail,
+      data: { restored: ["a.md"], failed: ["blocked.md"], deleted: [] },
     });
   });
 

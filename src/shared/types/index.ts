@@ -72,6 +72,12 @@ export interface GitStatus {
   conflicted: string[];
 }
 
+export interface GitDiscardResult {
+  restored: string[];
+  deleted: string[];
+  failed: string[];
+}
+
 export type GitFileContentSource = "HEAD" | "INDEX";
 
 export interface GitFileContentResponse extends ApiResponse<string> {

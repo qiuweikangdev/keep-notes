@@ -38,7 +38,7 @@ const electronMocks = vi.hoisted(() => ({
   commitChanges: vi.fn(),
   pushToRemote: vi.fn(),
   pullFromRemote: vi.fn(),
-  discardChanges: vi.fn(),
+  discardWorkingTreeFiles: vi.fn(),
   openFile: vi.fn(),
   refreshCurrentWorkspace: vi.fn(),
   getFileHeadContent: vi.fn(),
@@ -135,7 +135,7 @@ describe("GitPanel", () => {
         conflicted: [],
       },
     });
-    electronMocks.discardChanges.mockResolvedValue({
+    electronMocks.discardWorkingTreeFiles.mockResolvedValue({
       code: CodeResult.Success,
     });
     electronMocks.addFilesToStaging.mockResolvedValue({
@@ -1237,16 +1237,38 @@ describe("GitPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "确定" }));
 
     await waitFor(() => {
-      expect(electronMocks.discardChanges).toHaveBeenCalledWith(
+      expect(electronMocks.discardWorkingTreeFiles).toHaveBeenCalledWith(
         "/notes",
-        "new.md",
+        ["new.md"],
       );
     });
     expect(electronMocks.unstageFiles).not.toHaveBeenCalled();
-    expect(electronMocks.discardChanges).not.toHaveBeenCalledWith(
+    expect(electronMocks.discardWorkingTreeFiles).not.toHaveBeenCalledWith(
       "/notes",
-      "changed.md",
+      ["changed.md"],
     );
+  });
+
+  it("reports partial failures and refreshes status once for a batch discard", async () => {
+    electronMocks.discardWorkingTreeFiles.mockResolvedValue({
+      code: CodeResult.Fail,
+      message: "已放弃 2/3 个文件的更改，1 个失败",
+    });
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    await screen.findByText("changed.md");
+    fireEvent.click(screen.getByLabelText("放弃所有更改"));
+    fireEvent.click(await screen.findByRole("button", { name: "确定" }));
+    await screen.findByText("已放弃 2/3 个文件的更改，1 个失败");
+    expect(
+      electronMocks.discardWorkingTreeFiles,
+    ).toHaveBeenCalledExactlyOnceWith("/notes", [
+      "changed.md",
+      "new.md",
+      "removed.md",
+    ]);
+    expect(electronMocks.getGitStatus).toHaveBeenCalledTimes(2);
+    expect(electronMocks.getBranches).toHaveBeenCalledOnce();
+    expect(electronMocks.openFile).not.toHaveBeenCalled();
   });
 
   it("shows a partially staged file in both change sections", async () => {
@@ -1331,9 +1353,9 @@ describe("GitPanel", () => {
     fireEvent.click(await screen.findByRole("button", { name: "确定" }));
 
     await waitFor(() => {
-      expect(electronMocks.discardChanges).toHaveBeenCalledWith(
+      expect(electronMocks.discardWorkingTreeFiles).toHaveBeenCalledWith(
         "/notes",
-        "partially-staged.md",
+        ["partially-staged.md"],
       );
     });
     expect(electronMocks.unstageFiles).not.toHaveBeenCalled();

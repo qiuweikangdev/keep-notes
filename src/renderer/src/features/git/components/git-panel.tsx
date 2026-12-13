@@ -313,7 +313,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
     commitChanges,
     pushToRemote,
     pullFromRemote,
-    discardChanges,
+    discardWorkingTreeFiles,
     openFile: openFileInEditor,
     refreshCurrentWorkspace,
     getFileHeadContent,
@@ -1347,99 +1347,47 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
 
     setConfirmDialog({ open: false, filePath: "" });
 
-    // 获取当前编辑器中打开的文件路径，用于后续刷新
-    const { filePath: editorFilePath } = useEditorStore.getState();
+    const all = filePath === DISCARD_ALL_CHANGES;
+    const directory = filePath.endsWith("/*");
+    const files = all
+      ? unstagedFilePaths
+      : directory
+        ? unstagedFilePaths.filter((file) =>
+            normalizePanelGitPath(file).startsWith(filePath.slice(0, -1)),
+          )
+        : [filePath];
+    if (!files.length) return;
 
     try {
-      // 处理目录级别或全部未暂存文件的放弃更改
-      if (filePath === DISCARD_ALL_CHANGES || filePath.endsWith("/*")) {
-        const unstagedPathSet = new Set(
-          unstagedFilePaths.map(normalizePanelGitPath),
-        );
-        const files =
-          filePath === DISCARD_ALL_CHANGES
-            ? unstagedFilePaths
-            : getFilesInDir(filePath.slice(0, -2)).filter((candidate) =>
-                unstagedPathSet.has(normalizePanelGitPath(candidate)),
-              );
-
-        let successCount = 0;
-        for (const file of files) {
-          const result = await discardChanges(dir, file);
-          if (result.code === CodeResult.Success) {
-            successCount++;
-          }
-        }
-
-        if (successCount === files.length) {
-          showMessage(
-            "success",
-            filePath === DISCARD_ALL_CHANGES
-              ? "已放弃所有更改"
-              : "已放弃目录下所有更改",
-          );
-        } else {
-          showMessage(
-            "success",
-            `已放弃 ${successCount}/${files.length} 个文件的更改`,
-          );
-        }
-
-        // 如果编辑器中打开的文件在该目录下，重新读取内容
-        if (
-          editorFilePath &&
-          files.some((f) => {
-            const normalizedEditor = editorFilePath.replace(/[/\\]/g, "/");
-            const normalizedFile = f.replace(/[/\\]/g, "/");
-            const fullFile = (dir + "/" + f).replace(/[/\\]/g, "/");
-            return (
-              normalizedEditor === normalizedFile ||
-              normalizedEditor === fullFile
-            );
-          })
-        ) {
-          const sep = dir.includes("\\") ? "\\" : "/";
-          const normalizedFile = editorFilePath.replace(/[/\\]/g, sep);
-          await openFileInEditor(normalizedFile);
-        }
+      setLoading(true);
+      setIsGitInfoLoading(true);
+      // 同一次确认只扫描一次 Git 状态，批量结果只刷新实际成功的文件。
+      const result = await discardWorkingTreeFiles(dir, files);
+      if (result.code !== CodeResult.Success) {
+        showMessage("error", result.message || "放弃更改失败");
       } else {
-        // 单文件只恢复工作区版本，主进程会保留该文件已有的暂存内容。
-        const result = await discardChanges(dir, filePath);
-        if (result.code === CodeResult.Success) {
-          showMessage("success", "已放弃更改");
-        } else {
-          showMessage("error", result.message || "放弃更改失败");
-          return;
-        }
-
-        // 如果编辑器中打开的正是该文件，重新读取最新内容
-        if (editorFilePath) {
-          const sep = dir.includes("\\") ? "\\" : "/";
-          const normalizedEditor = editorFilePath.replace(/[/\\]/g, sep);
-          const normalizedTarget = (dir + sep + filePath).replace(
-            /[/\\]/g,
-            sep,
-          );
-          if (normalizedEditor === normalizedTarget) {
-            await openFileInEditor(normalizedEditor);
-          }
-        }
+        showMessage(
+          "success",
+          all
+            ? "已放弃所有更改"
+            : directory
+              ? "已放弃目录下所有更改"
+              : "已放弃更改",
+        );
       }
-
-      await loadGitInfo();
-      await refreshCurrentWorkspace(dir);
-    } catch (error) {
+      await refreshGitStatus(dir);
+    } catch {
       showMessage("error", "放弃更改失败");
+    } finally {
+      setIsGitInfoLoading(false);
+      setLoading(false);
     }
   }, [
     confirmDialog,
     getCurrentDir,
-    discardChanges,
-    loadGitInfo,
-    refreshCurrentWorkspace,
-    getFilesInDir,
+    discardWorkingTreeFiles,
+    refreshGitStatus,
     unstagedFilePaths,
-    openFileInEditor,
   ]);
 
   const renderStatusBadge = (badge: GitStatusBadge | null | undefined) => {
