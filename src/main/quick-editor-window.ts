@@ -11,8 +11,9 @@ import type {
   ShortcutRegistrationResult,
 } from "../shared/types";
 import { CodeResult } from "../shared/types";
-import { saveAsDialog, writeFileContent } from "./file";
+import { readFileContent, saveAsDialog, writeFileContent } from "./file";
 import { registerFilePathMove, relocatedPath } from "./file-path-move";
+import { handleUpdateWindowClose } from "./update-window-guard";
 import { checkAndCloseWindow, focusMainWindow, getMainWindow } from "./window";
 
 const QUICK_EDITOR_WINDOW_WIDTH = 640;
@@ -609,6 +610,7 @@ export function createQuickEditorWindow(
 
   win.on("close", (event) => {
     if (win.isDestroyed()) return;
+    if (handleUpdateWindowClose(win, event)) return;
 
     event.preventDefault();
     // 关闭浮窗只结束浮窗生命周期，不应自动把主窗口带回前台。
@@ -786,6 +788,105 @@ export function closeQuickEditorWindow(
 ): void {
   if (!win || !quickEditorWindows.has(win) || win.isDestroyed()) return;
   win.close();
+}
+
+const quickEditorChanging = "浮窗内容正在变化，请稍后重新安装。";
+
+export function getQuickEditorWindowsForUpdate(): BrowserWindow[] {
+  const windows = [...quickEditorWindows].filter((win) => !win.isDestroyed());
+  if (
+    movingSource ||
+    windows.some((win) => closingQuickEditorWindows.has(win))
+  ) {
+    throw new Error(quickEditorChanging);
+  }
+  return windows;
+}
+
+async function readQuickEditorForUpdate(win: BrowserWindow): Promise<string> {
+  if (win.isDestroyed() || !quickEditorWindows.has(win))
+    throw new Error(quickEditorChanging);
+  const snapshot: unknown = await win.webContents
+    .executeJavaScript("window.__getQuickEditorContent?.()")
+    .catch(() => null);
+  if (typeof snapshot !== "string")
+    throw new Error("暂时无法读取浮窗内容，请稍后重新安装。");
+  return snapshot;
+}
+
+async function saveQuickDraftForUpdate(
+  win: BrowserWindow,
+  content: string,
+): Promise<void> {
+  const source = quickEditorWindowSources.get(win);
+  const result = await saveAsDialog(
+    win,
+    content,
+    source?.temporaryTitle ?? undefined,
+  );
+  if (result.code !== CodeResult.Success || !result.data) {
+    throw new Error(result.message || "已取消安装，草稿和更新包已保留。");
+  }
+  // 同一份未命名草稿只另存一次。对话框期间有新输入时保留所有浮窗的实时内容。
+  const owner = getQuickEditorMainWindow(win);
+  for (const [candidate, linked] of quickEditorWindowSources) {
+    if (
+      candidate === win ||
+      !source ||
+      getQuickEditorMainWindow(candidate) !== owner ||
+      !hasSameQuickEditorSource(linked, source)
+    )
+      continue;
+    if ((await readQuickEditorForUpdate(candidate)) !== content)
+      throw new Error(quickEditorChanging);
+  }
+  if (
+    (await readQuickEditorForUpdate(win)) !== content ||
+    quickEditorWindowSources.get(win) !== source
+  ) {
+    throw new Error(quickEditorChanging);
+  }
+  const saved = associateQuickEditorFile(win, result.data.filePath, content);
+  win.webContents.send(IPC_CHANNELS.QUICK_EDITOR.SOURCE_UPDATED, saved);
+}
+
+export async function prepareQuickEditorsForUpdate(
+  windows: BrowserWindow[],
+): Promise<() => Promise<boolean>> {
+  for (const win of windows) {
+    const content = await readQuickEditorForUpdate(win);
+    if (!quickEditorWindowSources.get(win)?.filePath && content.trim()) {
+      await saveQuickDraftForUpdate(win, content);
+    }
+  }
+  // 等待浮窗的串行写入，也覆盖刚刚返回主窗口、仍有写入在途的浮窗。
+  if (movingSource) throw new Error(quickEditorChanging);
+  for (const { snapshot } of quickEditorFileWrites.values()) {
+    try {
+      await flushQuickEditorContent(snapshot.source);
+    } catch {
+      throw new Error("浮窗文件保存失败，请检查文件后重试。");
+    }
+  }
+  return async () => {
+    // 主窗在准备阶段可能继续推送最新正文。以锁定输入后的磁盘内容为准，不能用旧浮窗覆盖。
+    for (const win of windows) {
+      const path = quickEditorWindowSources.get(win)?.filePath;
+      const live = await readQuickEditorForUpdate(win);
+      if (path) {
+        const saved = await readFileContent(path).catch(() => null);
+        if (saved !== live) return false;
+      } else if (live.trim()) return false;
+      if (path !== quickEditorWindowSources.get(win)?.filePath) return false;
+    }
+    return (
+      !movingSource &&
+      quickEditorFileWrites.size === 0 &&
+      !pendingQuickEditorContents.some(
+        ({ mainWindow }) => !mainWindow.isDestroyed(),
+      )
+    );
+  };
 }
 
 /**

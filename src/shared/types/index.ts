@@ -270,6 +270,7 @@ export type AppUpdateStatus =
   | "not-available"
   | "downloading"
   | "downloaded"
+  | "installing"
   | "canceled"
   | "error";
 

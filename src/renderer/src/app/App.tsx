@@ -130,6 +130,15 @@ function restoreQuickEditorSource(
     target.tab.filePath === null && source.filePath !== null;
   const targetFilePath = source.filePath ?? target.tab.filePath;
   if (isNewFileAssociation) {
+    // 浮窗另存期间主窗可能继续输入，保留冲突的草稿；空白新标签可直接接收正文。
+    if (
+      target.tab.pendingFilePath ||
+      (target.tab.isDirty && target.tab.content !== content.content) ||
+      richDocumentSessionManager
+        .getRuntime(getEditorDocumentPath(target.tab))
+        ?.hasPendingDocumentChange?.()
+    )
+      return;
     state.setTabFilePath(target.groupId, target.tab.id, source.filePath);
   }
 

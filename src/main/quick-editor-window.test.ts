@@ -1,6 +1,7 @@
 import { app } from "electron";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { moveFilePath } from "./file-path-move";
+import { guardUpdateWindows } from "./update-window-guard";
 import { IPC_CHANNELS } from "../shared/constants";
 import {
   configureQuickEditorGlobalShortcuts,
@@ -9,6 +10,8 @@ import {
   detachQuickEditorSource,
   disposeQuickEditorWindow,
   getQuickEditorCollapsed,
+  getQuickEditorWindowsForUpdate,
+  prepareQuickEditorsForUpdate,
   flushQuickEditorContent,
   returnToMainWindowFromQuickEditor,
   saveQuickEditorContent,
@@ -33,6 +36,7 @@ const windowMocks = vi.hoisted(() => ({
 }));
 
 const fileMocks = vi.hoisted(() => ({
+  readFileContent: vi.fn(),
   saveAsDialog: vi.fn(),
   writeFileContent: vi.fn(async () => undefined),
 }));
@@ -904,5 +908,173 @@ describe("quick editor floating window", () => {
       source.filePath,
       "latest snapshot",
     );
+  });
+
+  it("waits for linked writes and verifies the latest main-window content without writing a stale copy", async () => {
+    const source = { groupId: "g", tabId: "t", filePath: "/notes/linked.md" };
+    const win = createQuickEditorWindow({ source, content: "old" });
+    let finish!: () => void;
+    fileMocks.writeFileContent.mockImplementationOnce(
+      () =>
+        new Promise<undefined>((resolve) => {
+          finish = () => resolve(undefined);
+        }),
+    );
+    syncQuickEditorContent({ source, content: "latest snapshot" }, win);
+    const ready = vi.fn();
+    const pending = prepareQuickEditorsForUpdate(
+      getQuickEditorWindowsForUpdate(),
+    ).then((verify) => {
+      ready();
+      return verify;
+    });
+    await vi.waitFor(() =>
+      expect(win.webContents.executeJavaScript).toHaveBeenCalled(),
+    );
+    expect(ready).not.toHaveBeenCalled();
+    finish();
+    const verify = await pending;
+    const read = electronMocks.windows[0].webContents.executeJavaScript;
+    read.mockResolvedValue("newer main window edit");
+    fileMocks.readFileContent
+      .mockResolvedValueOnce("latest snapshot")
+      .mockResolvedValueOnce("newer main window edit");
+    expect(await verify()).toBe(false);
+    expect(await verify()).toBe(true);
+    expect(fileMocks.writeFileContent).toHaveBeenCalledOnce();
+    expect(fileMocks.saveAsDialog).not.toHaveBeenCalled();
+    expect(win.destroy).not.toHaveBeenCalled();
+  });
+
+  it("saves one shared draft only once and preserves its association when a later save is canceled", async () => {
+    const source = {
+      groupId: "g",
+      tabId: "t",
+      filePath: null,
+      temporaryTitle: "会议",
+    };
+    const first = createQuickEditorWindow({
+      source,
+      content: "latest snapshot",
+    });
+    const second = createQuickEditorWindow({
+      source,
+      content: "latest snapshot",
+    });
+    const last = createQuickEditorWindow();
+    const filePath = "/notes/new.md";
+    fileMocks.saveAsDialog
+      .mockResolvedValueOnce({ code: 1, data: { filePath } })
+      .mockResolvedValueOnce({ code: 0 });
+    const windows = getQuickEditorWindowsForUpdate();
+    expect(windows).toEqual([first, second, last]);
+    await expect(prepareQuickEditorsForUpdate(windows)).rejects.toThrow(
+      "已取消安装",
+    );
+    expect(fileMocks.saveAsDialog).toHaveBeenCalledTimes(2);
+    expect(fileMocks.saveAsDialog).toHaveBeenNthCalledWith(
+      1,
+      first,
+      "latest snapshot",
+      "会议",
+    );
+    expect(fileMocks.saveAsDialog).toHaveBeenNthCalledWith(
+      2,
+      last,
+      "latest snapshot",
+      undefined,
+    );
+    expect(first.webContents.send).toHaveBeenCalledWith(
+      IPC_CHANNELS.QUICK_EDITOR.SOURCE_UPDATED,
+      expect.objectContaining({ filePath }),
+    );
+    expect(windowMocks.mainWindow.webContents.send).toHaveBeenCalledWith(
+      IPC_CHANNELS.QUICK_EDITOR.CONTENT_UPDATED,
+      expect.objectContaining({
+        source: expect.objectContaining({ filePath }),
+      }),
+    );
+    for (const win of windows) expect(win.destroy).not.toHaveBeenCalled();
+    electronMocks.windows[2].webContents.executeJavaScript.mockResolvedValue(
+      "",
+    );
+    fileMocks.readFileContent.mockResolvedValue("latest snapshot");
+    const verify = await prepareQuickEditorsForUpdate(windows);
+    expect(await verify()).toBe(true);
+    electronMocks.windows[2].webContents.executeJavaScript.mockResolvedValue(
+      "new draft",
+    );
+    expect(await verify()).toBe(false);
+    expect(fileMocks.saveAsDialog).toHaveBeenCalledTimes(2);
+  });
+
+  it("aborts the update when a draft changed during Save As or its save failed", async () => {
+    const win = createQuickEditorWindow();
+    fileMocks.saveAsDialog
+      .mockResolvedValueOnce({ code: 0, message: "保存失败" })
+      .mockResolvedValueOnce({ code: 1, data: { filePath: "/notes/a.md" } });
+    await expect(prepareQuickEditorsForUpdate([win])).rejects.toThrow(
+      "保存失败",
+    );
+    electronMocks.windows[0].webContents.executeJavaScript
+      .mockResolvedValueOnce("old")
+      .mockResolvedValueOnce("new");
+    await expect(prepareQuickEditorsForUpdate([win])).rejects.toThrow("变化");
+    expect(win.webContents.send).not.toHaveBeenCalledWith(
+      IPC_CHANNELS.QUICK_EDITOR.SOURCE_UPDATED,
+      expect.anything(),
+    );
+    expect(win.destroy).not.toHaveBeenCalled();
+  });
+
+  it("keeps the floating editor open after a failed linked write and retries on the next installation", async () => {
+    const source = { groupId: "g", tabId: "t", filePath: "/notes/linked.md" };
+    const win = createQuickEditorWindow({ source, content: "old" });
+    fileMocks.writeFileContent
+      .mockRejectedValueOnce(new Error("failed"))
+      .mockRejectedValueOnce(new Error("failed"));
+    syncQuickEditorContent({ source, content: "latest snapshot" }, win);
+    await expect(prepareQuickEditorsForUpdate([win])).rejects.toThrow(
+      "浮窗文件保存失败",
+    );
+    expect(win.destroy).not.toHaveBeenCalled();
+    fileMocks.readFileContent.mockResolvedValueOnce("latest snapshot");
+    const verify = await prepareQuickEditorsForUpdate([win]);
+    expect(await verify()).toBe(true);
+  });
+
+  it("blocks closing while preparing and bypasses ordinary close prompts only for the approved update", () => {
+    const win = createQuickEditorWindow();
+    const guard = guardUpdateWindows([win]);
+    const close = electronMocks.windows[0].handlers.get("close")!;
+    const event = { preventDefault: vi.fn() };
+    try {
+      close(event);
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+      guard.allowQuit();
+      close(event);
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+      expect(windowMocks.checkAndCloseWindow).not.toHaveBeenCalled();
+    } finally {
+      guard.release();
+    }
+    close(event);
+    expect(windowMocks.checkAndCloseWindow).toHaveBeenCalledOnce();
+  });
+
+  it("waits for a returned draft to reach the main window", async () => {
+    const win = createQuickEditorWindow();
+    returnToMainWindowFromQuickEditor(
+      { content: "new draft", source: null },
+      win,
+    );
+    const verify = await prepareQuickEditorsForUpdate(
+      getQuickEditorWindowsForUpdate(),
+    );
+    expect(await verify()).toBe(false);
+    expect(consumePendingQuickEditorContent()).toMatchObject({
+      content: "new draft",
+    });
+    expect(await verify()).toBe(true);
   });
 });

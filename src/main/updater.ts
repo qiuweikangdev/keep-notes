@@ -63,6 +63,7 @@ export class AppUpdateController {
   private state: AppUpdateState;
   /** macOS 上下载完成后的更新包 .app 路径（用于绕过 ShipIt 的替换脚本） */
   private pendingUpdateAppPath: string | null = null;
+  private releaseWindows: (() => void) | null = null;
 
   constructor(options: AppUpdateControllerOptions = {}) {
     this.app = options.app ?? app;
@@ -106,7 +107,9 @@ export class AppUpdateController {
   async checkForUpdates(): Promise<AppUpdateState> {
     if (
       this.state.status === "checking" ||
-      this.state.status === "downloading"
+      this.state.status === "downloading" ||
+      this.state.status === "downloaded" ||
+      this.state.status === "installing"
     ) {
       return this.getState();
     }
@@ -158,6 +161,7 @@ export class AppUpdateController {
   }
 
   cancelUpdate(): AppUpdateState {
+    if (this.state.status !== "downloading") return this.getState();
     this.cancellationToken?.cancel();
     this.cancellationToken = null;
     return this.setState({
@@ -207,7 +211,41 @@ export class AppUpdateController {
     return this.getState();
   }
 
-  installUpdate(): void {
+  async installUpdate(
+    prepareWindows: () => Promise<() => void>,
+  ): Promise<void> {
+    // 所有窗口共享同一控制器，首个点击同步占用安装流程。
+    if (this.state.status !== "downloaded") return;
+    if (this.platform === "darwin" && !this.pendingUpdateAppPath) return;
+    this.setState({
+      ...this.state,
+      status: "installing",
+      message: "正在保存文档并安装更新…",
+    });
+    try {
+      const release = await prepareWindows();
+      if (this.getState().status !== "installing") {
+        release();
+        return;
+      }
+      this.releaseWindows = release;
+      this.startInstallation();
+    } catch (error) {
+      this.installFailed(error);
+    }
+  }
+
+  private installFailed(error: unknown) {
+    this.releaseWindows?.();
+    this.releaseWindows = null;
+    this.setState({
+      ...this.state,
+      status: "downloaded",
+      message: this.toErrorMessage(error),
+    });
+  }
+
+  private startInstallation(): void {
     if (this.platform === "darwin") {
       if (!this.pendingUpdateAppPath) {
         this.setState({
@@ -303,6 +341,10 @@ export class AppUpdateController {
     });
 
     this.updater.on("error", (error: Error) => {
+      if (this.state.status === "installing") {
+        this.installFailed(error);
+        return;
+      }
       if (this.getState().status === "canceled") return;
       this.cancellationToken = null;
       this.setState({

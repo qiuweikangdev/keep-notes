@@ -2,6 +2,7 @@ import fs from "node:fs";
 import type { WindowOpenTarget } from "../shared/types";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { guardUpdateWindows } from "./update-window-guard";
 import {
   checkAndCloseWindow,
   createWindow,
@@ -334,6 +335,27 @@ describe("window close draft protection", () => {
 
   afterEach(() => {
     writeFile.mockReset();
+  });
+
+  it("lets a prepared update close the window once even if the last dirty notification is stale", async () => {
+    const win = createWindow();
+    const close = getCloseHandler(win);
+    const guard = guardUpdateWindows([win]);
+    const event = { preventDefault: vi.fn() };
+    try {
+      await close(event);
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+      guard.allowQuit();
+      await close(event);
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+      expect(electronMocks.showMessageBox).not.toHaveBeenCalled();
+      expect(win.destroy).not.toHaveBeenCalled();
+    } finally {
+      guard.release();
+    }
+    electronMocks.showMessageBox.mockResolvedValueOnce({ response: 2 });
+    await close(event);
+    expect(electronMocks.showMessageBox).toHaveBeenCalledOnce();
   });
 
   it("starts only one close flow for rapid repeated close events", async () => {

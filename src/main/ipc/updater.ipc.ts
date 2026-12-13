@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain } from "electron";
 import { IPC_CHANNELS } from "../../shared/constants";
 import { appUpdateController } from "../updater";
+import { prepareUpdateWindows } from "../prepare-update-windows";
 
 function broadcastUpdateState(): void {
   const state = appUpdateController.getState();
@@ -28,9 +29,9 @@ export function registerUpdaterIpc(): void {
   ipcMain.handle(IPC_CHANNELS.APP.CANCEL_UPDATE, () =>
     appUpdateController.cancelUpdate(),
   );
-  ipcMain.handle(IPC_CHANNELS.APP.INSTALL_UPDATE, () => {
-    appUpdateController.installUpdate();
-  });
+  ipcMain.handle(IPC_CHANNELS.APP.INSTALL_UPDATE, () =>
+    appUpdateController.installUpdate(prepareUpdateWindows),
+  );
   ipcMain.handle(IPC_CHANNELS.APP.OPEN_REPOSITORY, () =>
     appUpdateController.openRepository(),
   );

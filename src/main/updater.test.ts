@@ -48,7 +48,7 @@ describe("AppUpdateController", () => {
     vi.mocked(prepareMacUpdatePackage).mockResolvedValue("/tmp/Keep Notes.app");
   });
 
-  const createController = () =>
+  const createController = (platform: NodeJS.Platform = "darwin") =>
     new AppUpdateController({
       app: {
         getVersion: () => "2.0.0",
@@ -64,7 +64,7 @@ describe("AppUpdateController", () => {
         openExternal: vi.fn(),
       },
       createCancellationToken: () => ({ cancel }) as never,
-      platform: "darwin",
+      platform,
     });
 
   it("checks for updates and downloads a GitHub release with progress", async () => {
@@ -123,6 +123,44 @@ describe("AppUpdateController", () => {
       status: "canceled",
       version: "2.1.0",
     });
+  });
+
+  it("keeps the update for retry after a canceled save and installs once after all windows are ready", async () => {
+    const controller = createController("win32");
+    const prepare = vi.fn().mockRejectedValueOnce(new Error("已取消安装"));
+    await controller.installUpdate(prepare);
+    expect(prepare).not.toHaveBeenCalled();
+    updater.emit("update-available", { version: "2.1.0" });
+    updater.downloadUpdate.mockImplementation(async () => {
+      updater.emit("update-downloaded", { version: "2.1.0" });
+      return ["update.exe"];
+    });
+    await controller.downloadUpdate();
+    await controller.installUpdate(prepare);
+    expect(controller.getState()).toMatchObject({
+      status: "downloaded",
+      message: "已取消安装",
+    });
+    await controller.checkForUpdates();
+    expect(updater.checkForUpdates).not.toHaveBeenCalled();
+    let finish!: (release: () => void) => void;
+    prepare.mockReturnValueOnce(
+      new Promise<() => void>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const install = controller.installUpdate(prepare);
+    await controller.installUpdate(prepare);
+    expect(controller.getState().status).toBe("installing");
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    const release = vi.fn();
+    finish(release);
+    await install;
+    expect(updater.quitAndInstall).toHaveBeenCalledExactlyOnceWith(false, true);
+    expect(prepare).toHaveBeenCalledTimes(2);
+    updater.emit("error", new Error("安装失败"));
+    expect(release).toHaveBeenCalledOnce();
+    expect(controller.getState().status).toBe("downloaded");
   });
 
   it("prepares downloaded macOS zip updates before installation", async () => {

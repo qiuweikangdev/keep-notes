@@ -311,7 +311,9 @@ vi.mock("@/store/editor.store", () => ({
                     id: "tab-1",
                     filePath: appMocks.editorFilePath,
                     content: appMocks.editorContent,
-                    isDirty: true,
+                    isDirty:
+                      appMocks.editorContent !== "" ||
+                      !!appMocks.editorFilePath,
                     mode: "rich",
                   },
                 ]
@@ -877,19 +879,12 @@ describe("App shortcuts", () => {
     expect(appMocks.setActiveTab).not.toHaveBeenCalled();
   });
 
-  it("associates an untitled source tab after the floating editor saves", async () => {
-    appMocks.editorFilePath = null;
-    const onQuickEditorContentUpdated = vi.fn(
-      (
-        callback: (content: {
-          content: string;
-          source: {
-            groupId: string;
-            tabId: string;
-            filePath: string | null;
-          } | null;
-        }) => void,
-      ) => {
+  it.each(["# Saved floating draft", ""])(
+    "associates an untitled source tab with content %j after the floating editor saves",
+    async (previousContent) => {
+      appMocks.editorFilePath = null;
+      appMocks.editorContent = previousContent;
+      window.electronAPI.onQuickEditorContentUpdated = (callback) => {
         callback({
           content: "# Saved floating draft",
           source: {
@@ -898,29 +893,52 @@ describe("App shortcuts", () => {
             filePath: "/workspace/notes/saved.md",
           },
         });
-        return () => undefined;
-      },
-    );
-    Object.defineProperty(window, "electronAPI", {
-      configurable: true,
-      value: { ...window.electronAPI, onQuickEditorContentUpdated },
-    });
+        return () => {};
+      };
 
+      render(<App />);
+
+      await waitFor(() => {
+        expect(appMocks.setTabFilePath).toHaveBeenCalledWith(
+          "group-1",
+          "tab-1",
+          "/workspace/notes/saved.md",
+        );
+        expect(appMocks.setTabDirty).toHaveBeenCalledWith(
+          "group-1",
+          "tab-1",
+          false,
+        );
+      });
+      expect(appMocks.openQuickEditorDraft).not.toHaveBeenCalled();
+      if (!previousContent) {
+        expect(appMocks.setTabContent).toHaveBeenCalledWith(
+          "group-1",
+          "tab-1",
+          "# Saved floating draft",
+        );
+      }
+    },
+  );
+
+  it("keeps a newer main-window draft when the floating Save As finishes", () => {
+    appMocks.editorFilePath = null;
+    appMocks.editorContent = "newer";
+    window.electronAPI.onQuickEditorContentUpdated = (callback) => {
+      callback({
+        content: "older",
+        source: {
+          groupId: "group-1",
+          tabId: "tab-1",
+          filePath: "/notes/saved.md",
+        },
+      });
+      return () => {};
+    };
     render(<App />);
-
-    await waitFor(() => {
-      expect(appMocks.setTabFilePath).toHaveBeenCalledWith(
-        "group-1",
-        "tab-1",
-        "/workspace/notes/saved.md",
-      );
-      expect(appMocks.setTabDirty).toHaveBeenCalledWith(
-        "group-1",
-        "tab-1",
-        false,
-      );
-    });
-    expect(appMocks.openQuickEditorDraft).not.toHaveBeenCalled();
+    expect(appMocks.setTabFilePath).not.toHaveBeenCalled();
+    expect(appMocks.setTabContent).not.toHaveBeenCalled();
+    expect(appMocks.setTabDirty).not.toHaveBeenCalled();
   });
 
   it("pushes source-tab edits to the associated floating editor", () => {

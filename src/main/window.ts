@@ -10,6 +10,7 @@ import { MAC_TRAFFIC_LIGHT_POSITION } from "../shared/title-bar";
 import { IPC_CHANNELS } from "../shared/constants";
 import type { CloseSaveSnapshot, WindowOpenTarget } from "../shared/types";
 import { destroyReminderWindow } from "./reminder-window";
+import { handleUpdateWindowClose } from "./update-window-guard";
 
 // 平台判断
 const isMac = process.platform === "darwin";
@@ -106,6 +107,7 @@ export function createWindow(
   // 窗口关闭前检查是否有未保存内容
   win.on("close", (event) => {
     if (win.isDestroyed()) return;
+    if (handleUpdateWindowClose(win, event)) return;
 
     event.preventDefault();
     if (closeInProgressWindows.has(win)) return;
@@ -125,6 +127,14 @@ export function createWindow(
   }
 
   return win;
+}
+
+export function getMainWindowsForUpdate(): BrowserWindow[] {
+  const windows = [...mainWindows].filter((win) => !win.isDestroyed());
+  if (windows.some((win) => closeInProgressWindows.has(win))) {
+    throw new Error("窗口正在关闭，请稍后重新安装。");
+  }
+  return windows;
 }
 
 export function getMainWindow(): BrowserWindow | null {

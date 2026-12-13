@@ -86,9 +86,12 @@ function getUpdateStatusText(state: AppUpdateState): string {
     case "downloading":
       return state.version ? `正在下载 v${state.version}` : "正在下载更新...";
     case "downloaded":
+      if (state.message) return state.message;
       return state.version
         ? `v${state.version} 已下载，重启应用后安装。`
         : "更新已下载，重启应用后安装。";
+    case "installing":
+      return "正在保存文档并安装更新…";
     case "not-available":
       return "当前已是最新版本。";
     case "canceled":
@@ -184,7 +187,12 @@ export function SettingsPage() {
   }, [isSettingsOpen]);
 
   useEffect(() => {
-    if (activeTab !== "about") return;
+    if (
+      activeTab !== "about" ||
+      updateState.status === "downloaded" ||
+      updateState.status === "installing"
+    )
+      return;
     void handleCheckForUpdates();
   }, [activeTab]);
 
@@ -203,8 +211,16 @@ export function SettingsPage() {
     setUpdateState(state);
   };
 
-  const handleInstallUpdate = () => {
-    void window.electronAPI.installUpdate();
+  const handleInstallUpdate = async () => {
+    try {
+      await window.electronAPI.installUpdate();
+    } catch {
+      setUpdateState((state) => ({
+        ...state,
+        status: "downloaded",
+        message: "无法启动安装，请重试。",
+      }));
+    }
   };
 
   const handleOpenRepository = () => {
@@ -579,7 +595,9 @@ export function SettingsPage() {
                       onClick={handleCheckForUpdates}
                       disabled={
                         updateState.status === "checking" ||
-                        updateState.status === "downloading"
+                        updateState.status === "downloading" ||
+                        updateState.status === "downloaded" ||
+                        updateState.status === "installing"
                       }
                       variant="outline"
                       className="gap-1.5"
@@ -647,15 +665,26 @@ export function SettingsPage() {
                 </div>
               )}
 
-              {updateState.status === "downloaded" && (
+              {(updateState.status === "downloaded" ||
+                updateState.status === "installing") && (
                 <div className="mt-4">
                   <Button
                     type="button"
                     onClick={handleInstallUpdate}
+                    disabled={updateState.status === "installing"}
                     className="gap-1.5"
                   >
-                    <Download className="h-4 w-4" />
-                    立即安装
+                    {updateState.status === "installing" ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        安装中…
+                      </>
+                    ) : (
+                      <>
+                        <Download className="h-4 w-4" />
+                        立即安装
+                      </>
+                    )}
                   </Button>
                 </div>
               )}

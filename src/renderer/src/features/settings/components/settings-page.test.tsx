@@ -347,6 +347,30 @@ describe("SettingsPage about tab", () => {
     });
   });
 
+  it("keeps a downloaded package ready for retry and disables duplicate installation", async () => {
+    const downloaded = {
+      currentVersion: "2.0.0",
+      version: "2.1.0",
+      status: "downloaded" as const,
+    };
+    electronAPI.getUpdateState.mockResolvedValueOnce(downloaded);
+    render(<SettingsPage />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: /关于/ }));
+    expect(electronAPI.checkForUpdates).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "立即安装" }));
+    expect(electronAPI.installUpdate).toHaveBeenCalledOnce();
+    const publish = vi.mocked(window.electronAPI.onUpdateState).mock
+      .calls[0][0];
+    act(() => publish({ ...downloaded, status: "installing" }));
+    expect(screen.getByRole("button", { name: "安装中…" })).toBeDisabled();
+    act(() =>
+      publish({ ...downloaded, message: "已取消安装，草稿和更新包已保留。" }),
+    );
+    expect(screen.getByText(/已取消安装/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "立即安装" })).toBeEnabled();
+  });
+
   it("keeps the current version visible beside the update action", async () => {
     render(<SettingsPage />);
 

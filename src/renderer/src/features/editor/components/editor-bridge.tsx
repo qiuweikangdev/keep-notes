@@ -7,6 +7,10 @@ import {
   richDocumentSessionManager,
 } from "@/features/editor/lib/editor-runtime";
 import { getEditorDocumentPath } from "@/features/editor/lib/editor-document-path";
+import {
+  isEditorUpdateReady,
+  prepareEditorUpdate,
+} from "../lib/prepare-editor-update";
 import type { EditorState } from "@/store/editor.store";
 import { useEditorStore } from "@/store/editor.store";
 
@@ -56,6 +60,14 @@ export function selectNextDirtyEditor(
 // 暴露给主进程调用的全局函数
 export function EditorBridge() {
   useEffect(() => {
+    // 更新安装只协调保存，等待所有窗口都准备好后再由主进程统一退出。
+    const updateBridge = window as Window & {
+      __prepareEditorUpdate?: typeof prepareEditorUpdate;
+      __isEditorUpdateReady?: typeof isEditorUpdateReady;
+    };
+    updateBridge["__prepareEditorUpdate"] = prepareEditorUpdate;
+    updateBridge["__isEditorUpdateReady"] = isEditorUpdateReady;
+
     // 获取编辑器内容（获取当前激活标签页的内容）
     (window as any).__getEditorContent = () => {
       const state = useEditorStore.getState();
@@ -215,6 +227,8 @@ export function EditorBridge() {
     syncDirtyState();
 
     return () => {
+      delete updateBridge["__prepareEditorUpdate"];
+      delete updateBridge["__isEditorUpdateReady"];
       delete (window as any).__getEditorContent;
       delete (window as any).__getFilePath;
       delete (window as any).__onSaveSuccess;

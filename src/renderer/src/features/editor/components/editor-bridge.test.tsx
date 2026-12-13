@@ -8,10 +8,14 @@ import {
 } from "@/features/editor/lib/editor-runtime";
 import { BACKGROUND_EDITOR_SAVE_GROUP_ID } from "@/features/editor/lib/editor-background-save-coordinator";
 import { useEditorStore } from "@/store/editor.store";
+import { CodeResult } from "@shared/types";
+import { registerEditorChangeFlusher } from "../lib/editor-runtime";
 import { EditorBridge } from "./editor-bridge";
 
 const updateDirtyState = vi.fn();
 const bridge = window as unknown as {
+  __prepareEditorUpdate: () => Promise<string | null>;
+  __isEditorUpdateReady: () => boolean;
   __getNextDirtyEditor: () => Promise<CloseSaveSnapshot | null>;
   __onCloseSaveSuccess: (
     groupId: string,
@@ -52,6 +56,132 @@ function seedBackgroundDraft(): void {
     ],
   });
 }
+
+describe("EditorBridge update preparation", () => {
+  const writeFile = vi.fn(),
+    readFile = vi.fn(),
+    saveAs = vi.fn();
+  const saved = {
+    code: CodeResult.Success,
+    data: { filePath: "/notes/draft.md" },
+  };
+  const state = useEditorStore.getState;
+  const file = "/notes/clean.md";
+  beforeEach(() => {
+    writeFile.mockReset().mockResolvedValue(undefined);
+    readFile.mockReset().mockResolvedValue("clean");
+    saveAs.mockReset().mockResolvedValue(saved);
+    vi.stubGlobal("electronAPI", {
+      updateDirtyState,
+      writeFile,
+      readFile,
+      saveAs,
+    });
+    seedBackgroundDraft();
+    render(<EditorBridge />);
+  });
+  afterEach(() => {
+    cleanup();
+    backgroundEditorSaveCoordinator.cancelAll();
+    for (const path of editorSaveCoordinator.getPendingPaths())
+      editorSaveCoordinator.cancel(path);
+    vi.unstubAllGlobals();
+  });
+
+  it("saves a source edit and a named draft once across split panes without switching tabs", async () => {
+    state().setTabTemporaryTitle("group-1", "tab-draft", "会议");
+    state().addPanelGroup("horizontal", "group-1", "tab-draft");
+    const active = state().activeGroupId;
+    const unregister = registerEditorChangeFlusher(
+      "group-1",
+      "tab-clean",
+      async () => {
+        state().setTabContent("group-1", "tab-clean", "latest");
+        editorSaveCoordinator.schedule(file, "latest");
+      },
+    );
+    try {
+      expect(await bridge["__prepareEditorUpdate"]()).toBeNull();
+      expect(writeFile).toHaveBeenCalledWith(file, "latest");
+      expect(saveAs).toHaveBeenCalledExactlyOnceWith("draft", "会议");
+      expect(state().activeGroupId).toBe(active);
+      expect(
+        state()
+          .panelGroups.flatMap((group) => group.tabs)
+          .filter((tab) => tab.filePath === saved.data.filePath),
+      ).toHaveLength(2);
+      expect(bridge["__isEditorUpdateReady"]()).toBe(true);
+      state().setTabContent("group-1", "tab-clean", "typed later");
+      expect(bridge["__isEditorUpdateReady"]()).toBe(false);
+    } finally {
+      unregister();
+    }
+  });
+
+  it("checks a stale dirty flag against disk without rewriting an already saved file", async () => {
+    state().setTabDirty("group-1", "tab-clean", true);
+    state().setTabContent("group-1", "tab-draft", "");
+    expect(await bridge["__prepareEditorUpdate"]()).toBeNull();
+    expect(readFile).toHaveBeenCalledWith(file);
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(saveAs).not.toHaveBeenCalled();
+    expect(state().panelGroups[0].tabs[0].isDirty).toBe(false);
+  });
+
+  it("stops before overwriting a conflicting file or a newer edit", async () => {
+    state().setTabDirty("group-1", "tab-clean", true);
+    readFile.mockResolvedValueOnce("external");
+    expect(await bridge["__prepareEditorUpdate"]()).toContain("不一致");
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(saveAs).not.toHaveBeenCalled();
+    saveAs.mockImplementationOnce(async () => {
+      state().setTabContent("group-1", "tab-draft", "new draft");
+      return saved;
+    });
+    expect(await bridge["__prepareEditorUpdate"]()).toContain("正在变化");
+    expect(state().panelGroups[0].tabs[1]).toMatchObject({
+      content: "new draft",
+      filePath: null,
+      isDirty: true,
+    });
+  });
+
+  it("retains unsaved drafts on cancel and only prompts for the remaining draft on retry", async () => {
+    const other = state().addTab("group-1");
+    state().setTabContent("group-1", other, "other");
+    saveAs
+      .mockResolvedValueOnce(saved)
+      .mockResolvedValueOnce({ code: CodeResult.Fail })
+      .mockResolvedValueOnce({
+        code: CodeResult.Success,
+        data: { filePath: "/notes/other.md" },
+      });
+    expect(await bridge["__prepareEditorUpdate"]()).toContain("已取消");
+    expect(bridge["__isEditorUpdateReady"]()).toBe(false);
+    expect(await bridge["__prepareEditorUpdate"]()).toBeNull();
+    expect(saveAs.mock.calls.map(([text]) => text)).toEqual([
+      "draft",
+      "other",
+      "other",
+    ]);
+  });
+
+  it("retries failed background and active writes before allowing installation", async () => {
+    const flush = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    backgroundEditorSaveCoordinator.track({
+      path: "/notes/old.md",
+      flush,
+      getContent: () => "old",
+      release: vi.fn(),
+    });
+    writeFile.mockRejectedValueOnce(new Error("write failed"));
+    editorSaveCoordinator.schedule(file, "clean");
+    expect(await bridge["__prepareEditorUpdate"]()).toContain("old.md");
+    expect(await bridge["__prepareEditorUpdate"]()).toContain("clean.md");
+    expect(bridge["__isEditorUpdateReady"]()).toBe(false);
+    expect(await bridge["__prepareEditorUpdate"]()).toBeNull();
+  });
+});
 
 describe("EditorBridge close protection", () => {
   beforeEach(() => {

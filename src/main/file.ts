@@ -413,7 +413,10 @@ export async function saveAsDialog(
     return { code: CodeResult.Fail };
   } catch (error) {
     console.error("Error while saving file:", error);
-    return { code: CodeResult.Fail };
+    return {
+      code: CodeResult.Fail,
+      message: "文件保存失败，请检查保存位置和写入权限。",
+    };
   }
 }
 
