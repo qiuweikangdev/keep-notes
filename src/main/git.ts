@@ -435,11 +435,10 @@ export async function addFiles(
 ): Promise<GitOperationResponse> {
   try {
     const git = getGitInstance(dirPath);
-    if (files.length === 0) {
-      await git.add(".");
-    } else {
-      await git.add(files);
-    }
+    const paths = files.map(normalizeGitPath);
+    const error = await validateWorkingTreePaths(git, paths);
+    if (error) return { code: CodeResult.Fail, message: error };
+    await git.add(paths.length ? ["--", ...paths.map(literalGitPath)] : ".");
     return {
       code: CodeResult.Success,
       message: "文件已添加到暂存区",
@@ -456,7 +455,10 @@ export async function unstageFiles(
 ): Promise<GitOperationResponse> {
   try {
     const git = getGitInstance(dirPath);
-    await git.reset(["HEAD", ...files]);
+    const paths = files.map(normalizeGitPath);
+    const error = await validateWorkingTreePaths(git, paths);
+    if (error) return { code: CodeResult.Fail, message: error };
+    await git.reset(["HEAD", "--", ...paths.map(literalGitPath)]);
     return {
       code: CodeResult.Success,
       message: "已取消暂存",
@@ -476,13 +478,19 @@ export async function commit(
     const git = getGitInstance(dirPath);
     const commitMessage =
       options.message || dayjs().format("YYYY-MM-DD HH:mm:ss");
-    const files = options.files;
+    const files = options.files?.map(normalizeGitPath);
+    if (!files || files.length > 0) {
+      const error = await validateWorkingTreePaths(git, files ?? []);
+      if (error) return { code: CodeResult.Fail, message: error };
+    }
 
     // 未指定文件时包含全部工作区更改；空数组表示仅提交当前暂存区，避免部分暂存文件被重新完整暂存。
     if (files === undefined) {
       await measureGitOperation("stage", async () => git.add("."));
     } else if (files.length > 0) {
-      await measureGitOperation("stage", async () => git.add(files));
+      await measureGitOperation("stage", async () =>
+        git.add(["--", ...files.map(literalGitPath)]),
+      );
     }
 
     // 提交

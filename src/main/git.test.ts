@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CodeResult } from "../shared/types";
 import { MAX_IMAGE_BYTES } from "../shared/image-file";
 import {
+  addFiles,
+  unstageFiles,
   commit,
   deleteBranch,
   discardChanges,
@@ -22,6 +24,7 @@ const gitMocks = vi.hoisted(() => ({
   env: vi.fn(),
   raw: vi.fn(),
   revparse: vi.fn(),
+  reset: vi.fn(),
   showBuffer: vi.fn(),
   simpleGit: vi.fn(),
   status: vi.fn(),
@@ -151,8 +154,45 @@ describe("git working tree operations", () => {
       env: gitMocks.env,
       raw: gitMocks.raw,
       revparse: gitMocks.revparse.mockResolvedValue(""),
+      reset: gitMocks.reset,
       status: gitMocks.status,
     });
+  });
+
+  it("blocks staging, unstaging and auto-staging from repository subdirectories", async () => {
+    gitMocks.revparse.mockResolvedValue("nested/");
+    const dir = "/notes/nested";
+    const files = ["same.md"];
+    for (const result of [
+      await addFiles(dir, files),
+      await unstageFiles(dir, files),
+      await commit(dir, { message: "test", files }),
+    ]) {
+      expect(result).toMatchObject({
+        code: CodeResult.Fail,
+        message: expect.stringContaining("仓库根目录"),
+      });
+    }
+    expect(gitMocks.add).not.toHaveBeenCalled();
+    expect(gitMocks.reset).not.toHaveBeenCalled();
+    expect(gitMocks.commit).not.toHaveBeenCalled();
+  });
+
+  it("passes explicit file paths literally to both Git index operations", async () => {
+    const files = ["x*.md", "--all", ":(exclude)y"];
+    const literal = files.map((file) => ":(literal)" + file);
+    await addFiles("/notes", files);
+    await unstageFiles("/notes", files);
+    await commit("/notes", { message: "test", files });
+    expect(gitMocks.add.mock.calls).toEqual([
+      [["--", ...literal]],
+      [["--", ...literal]],
+    ]);
+    expect(gitMocks.reset).toHaveBeenCalledExactlyOnceWith([
+      "HEAD",
+      "--",
+      ...literal,
+    ]);
   });
 
   it("rejects a nested workspace before reading relative status paths", async () => {
