@@ -810,6 +810,27 @@ export async function getFileHeadContent(
   }
 }
 
+// porcelain 始终返回仓库根相对路径，但 checkout、add 与文件系统写入基于当前目录。
+// 即使是链接工作树，也可通过 show-prefix 识别是否正处于仓库根目录。
+async function validateWorkingTreePaths(git: SimpleGit, paths: string[]) {
+  if (
+    paths.some(
+      (file) =>
+        /^(?:[a-z]:|\/)/i.test(file) ||
+        file.split("/").some((part) => !part || part === "." || part === ".."),
+    )
+  )
+    return "文件路径无效，请刷新后重试";
+  if (await git.revparse(["--show-prefix"])) {
+    return "当前工作区是仓库子目录，请先打开仓库根目录再操作";
+  }
+  return null;
+}
+
+function literalGitPath(file: string) {
+  return ":(literal)" + file;
+}
+
 // 放弃更改
 export async function discardWorkingTreeFiles(
   dirPath: string,
@@ -817,27 +838,25 @@ export async function discardWorkingTreeFiles(
 ): Promise<ApiResponse<GitDiscardResult>> {
   try {
     const paths = [...new Set(files.map(normalizeGitPath))];
-    if (
-      !paths.length ||
-      paths.some(
-        (file) =>
-          /^(?:[a-z]:|\/)/i.test(file) ||
-          file
-            .split("/")
-            .some((part) => !part || part === "." || part === ".."),
-      )
-    ) {
-      return { code: CodeResult.Fail, message: "无法放弃无效的文件路径" };
-    }
+    if (!paths.length)
+      return { code: CodeResult.Fail, message: "请选择要放弃的文件" };
     const git = getGitInstance(dirPath);
+    const error = await validateWorkingTreePaths(git, paths);
+    if (error) return { code: CodeResult.Fail, message: error };
     const status = await git.status();
-    const untracked = new Set(status.not_added.map(normalizeGitPath));
+    // 精确匹配工作区列，避免过时的文件路径已变成目录时递归恢复其全部子项。
+    const changes = new Map(
+      status.files.map((file) => [file.path, file.working_dir]),
+    );
     const result: GitDiscardResult = { restored: [], deleted: [], failed: [] };
     const tracked: string[] = [];
     // 未跟踪文件单独删除。其余只从暂存区恢复工作区，不影响已暂存的改动。
     for (const file of paths) {
-      if (!untracked.has(file)) {
-        tracked.push(file);
+      const change = changes.get(file);
+      if (change !== "?") {
+        if (!change || change === " " || change === "!" || change === "U")
+          result.failed.push(file);
+        else tracked.push(file);
         continue;
       }
       try {
@@ -851,30 +870,43 @@ export async function discardWorkingTreeFiles(
     const restore = async (batch: string[]) => {
       try {
         // 文件名中的通配符或路径规格前缀不能扩大用户选择的范围。
-        await git.checkout([
-          "--",
-          ...batch.map((file) =>
-            /^:|[*?[]/.test(file) ? ":(literal)" + file : file,
-          ),
-        ]);
+        await git.checkout(["--", ...batch.map(literalGitPath)]);
         result.restored.push(...batch);
-      } catch {
-        if (batch.length === 1) result.failed.push(batch[0]);
-        else {
-          const middle = Math.floor(batch.length / 2);
-          await restore(batch.slice(0, middle));
-          await restore(batch.slice(middle));
-        }
+      } catch (error) {
+        // 仅在 Git 明确报告单个路径问题时二分定位。索引锁、磁盘错误等全局失败不重试。
+        if (
+          !/pathspec .*did not match|path .* is unmerged/i.test(
+            getGitErrorMessage(error),
+          )
+        )
+          throw error;
+        if (batch.length === 1) return;
+        const middle = Math.floor(batch.length / 2);
+        await restore(batch.slice(0, middle));
+        await restore(batch.slice(middle));
       }
     };
-    for (let i = 0; i < tracked.length; i += 100) {
-      await restore(tracked.slice(i, i + 100));
+    let restoreError = "";
+    try {
+      for (let i = 0; i < tracked.length; i += 100) {
+        await restore(tracked.slice(i, i + 100));
+      }
+    } catch (error) {
+      restoreError = /index\.lock|another git process/i.test(
+        getGitErrorMessage(error),
+      )
+        ? "，仓库正在被其他 Git 操作占用，请稍后重试"
+        : "";
+    }
+    const restored = new Set(result.restored);
+    for (const file of tracked) {
+      if (!restored.has(file)) result.failed.push(file);
     }
     const failures = result.failed.length;
     return {
       code: failures ? CodeResult.Fail : CodeResult.Success,
       message: failures
-        ? `已放弃 ${paths.length - failures}/${paths.length} 个文件的更改，${failures} 个失败`
+        ? `已放弃 ${paths.length - failures}/${paths.length} 个文件的更改，${failures} 个失败${restoreError}`
         : "已放弃工作区更改",
       data: result,
     };

@@ -1,3 +1,5 @@
+import { promises as fs } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CodeResult } from "../shared/types";
 import { MAX_IMAGE_BYTES } from "../shared/image-file";
@@ -19,6 +21,7 @@ const gitMocks = vi.hoisted(() => ({
   deleteLocalBranch: vi.fn(),
   env: vi.fn(),
   raw: vi.fn(),
+  revparse: vi.fn(),
   showBuffer: vi.fn(),
   simpleGit: vi.fn(),
   status: vi.fn(),
@@ -147,12 +150,77 @@ describe("git working tree operations", () => {
       commit: gitMocks.commit,
       env: gitMocks.env,
       raw: gitMocks.raw,
+      revparse: gitMocks.revparse.mockResolvedValue(""),
       status: gitMocks.status,
     });
   });
 
+  it("rejects a nested workspace before reading relative status paths", async () => {
+    gitMocks.revparse.mockResolvedValue("subfolder/");
+    const result = await discardWorkingTreeFiles("/notes/subfolder", ["a.md"]);
+    expect(result).toMatchObject({
+      code: CodeResult.Fail,
+      message: expect.stringContaining("仓库根目录"),
+    });
+    expect(gitMocks.status).not.toHaveBeenCalled();
+    expect(gitMocks.checkout).not.toHaveBeenCalled();
+  });
+
+  it("rejects stale directory names, patterns, and staged-only paths", async () => {
+    gitMocks.status.mockResolvedValue({
+      files: [
+        { path: "docs/a.md", index: " ", working_dir: "M" },
+        { path: "staged.md", index: "M", working_dir: " " },
+      ],
+    });
+    const files = ["docs", "docs/*.md", "staged.md"];
+    const result = await discardWorkingTreeFiles("/notes", files);
+    expect(result).toMatchObject({
+      code: CodeResult.Fail,
+      data: { failed: files },
+    });
+    expect(gitMocks.checkout).not.toHaveBeenCalled();
+  });
+
+  it("deletes only explicitly untracked files and reports unlink failures", async () => {
+    const unlink = vi
+      .spyOn(fs, "unlink")
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValue(new Error("locked"));
+    try {
+      gitMocks.status.mockResolvedValue({
+        files: ["draft.md", "busy.md"].map((file) => ({
+          path: file,
+          index: "?",
+          working_dir: "?",
+        })),
+      });
+      const result = await discardWorkingTreeFiles("/notes", [
+        "draft.md",
+        "busy.md",
+        "missing.md",
+      ]);
+      expect(unlink.mock.calls).toEqual([
+        [join("/notes", "draft.md")],
+        [join("/notes", "busy.md")],
+      ]);
+      expect(result).toMatchObject({
+        code: CodeResult.Fail,
+        data: { deleted: ["draft.md"], failed: ["busy.md", "missing.md"] },
+      });
+      expect(gitMocks.checkout).not.toHaveBeenCalled();
+    } finally {
+      unlink.mockRestore();
+    }
+  });
+
   it("uses one status scan and one checkout for a batch of tracked files", async () => {
-    gitMocks.status.mockResolvedValue({ not_added: [] });
+    gitMocks.status.mockResolvedValue({
+      files: ["a.md", "b.md", "*.md"].map((path) => ({
+        path,
+        working_dir: "M",
+      })),
+    });
     const result = await discardWorkingTreeFiles("/notes", [
       "a.md",
       "b.md",
@@ -163,16 +231,22 @@ describe("git working tree operations", () => {
     expect(gitMocks.status).toHaveBeenCalledOnce();
     expect(gitMocks.checkout).toHaveBeenCalledExactlyOnceWith([
       "--",
-      "a.md",
-      "b.md",
+      ":(literal)a.md",
+      ":(literal)b.md",
       ":(literal)*.md",
     ]);
   });
 
   it("keeps per-file failures and never unstages partially staged paths", async () => {
-    gitMocks.status.mockResolvedValue({ not_added: [], staged: ["a.md"] });
+    gitMocks.status.mockResolvedValue({
+      files: ["a.md", "blocked.md"].map((path) => ({ path, working_dir: "M" })),
+      staged: ["a.md"],
+    });
     gitMocks.checkout.mockImplementation(async (args: string[]) => {
-      if (args.includes("blocked.md")) throw new Error("locked");
+      if (args.includes(":(literal)blocked.md"))
+        throw new Error(
+          "pathspec blocked.md did not match any file(s) known to git",
+        );
     });
     const result = await discardWorkingTreeFiles("/notes", [
       "a.md",
@@ -185,10 +259,28 @@ describe("git working tree operations", () => {
     });
   });
 
+  it("stops immediately on index lock failures across multiple batches", async () => {
+    const files = Array.from({ length: 210 }, (_, i) => i + ".md");
+    gitMocks.status.mockResolvedValue({
+      files: files.map((path) => ({ path, working_dir: "M" })),
+    });
+    gitMocks.checkout.mockRejectedValue(
+      new Error("unable to create index.lock"),
+    );
+    const result = await discardWorkingTreeFiles("/notes", files);
+    expect(gitMocks.checkout).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({
+      code: CodeResult.Fail,
+      message: expect.stringContaining("占用"),
+      data: { failed: files },
+    });
+  });
+
   it("discards only the working tree changes of a partially staged file", async () => {
     gitMocks.status.mockResolvedValue({
       created: [],
       not_added: [],
+      files: [{ path: "partially-staged.md", index: "M", working_dir: "M" }],
       staged: ["partially-staged.md"],
     });
 
@@ -196,7 +288,7 @@ describe("git working tree operations", () => {
 
     expect(gitMocks.checkout).toHaveBeenCalledWith([
       "--",
-      "partially-staged.md",
+      ":(literal)partially-staged.md",
     ]);
     expect(result).toEqual({
       code: CodeResult.Success,
