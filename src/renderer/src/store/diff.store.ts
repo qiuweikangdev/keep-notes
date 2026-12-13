@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export type DiffSource = "worktree" | "history";
+export type DiffSource = "worktree" | "staged" | "history";
 
 interface OpenDiffOptions {
   source?: DiffSource;
@@ -19,7 +19,7 @@ interface DiffState {
   oldContent: string;
   // 新内容（编辑器中的内容）
   newContent: string;
-  // diff 来源：工作区变更可放弃，历史记录只读
+  // 只有工作区变更可放弃，暂存区和历史记录均为只读快照。
   source: DiffSource;
   oldTitle: string | null;
   newTitle: string | null;
@@ -73,9 +73,13 @@ export const useDiffStore = create<DiffState>()((set) => ({
     }),
 
   updateContent: (oldContent, newContent) =>
-    set({
-      isLoading: false,
-      oldContent,
-      newContent,
-    }),
+    set((state) =>
+      state.source === "staged"
+        ? state
+        : {
+            isLoading: false,
+            oldContent,
+            newContent,
+          },
+    ),
 }));
