@@ -622,36 +622,50 @@ function GitWorkspacePanel({
     return false;
   }, []);
 
-  const toggleFileStaging = useCallback(
-    async (filePath: string, section: GitChangeSection) => {
+  // 文件、目录和分组操作共用写入保护，保存期间的重复点击也不能重复暂存。
+  const stagingPending = useRef(false);
+  const changeStaging = useCallback(
+    async (files: string[], section: GitChangeSection) => {
       const dir = getCurrentDir();
-      if (!dir) return;
-
+      if (
+        !dir ||
+        !files.length ||
+        stagingPending.current ||
+        loading ||
+        statusRefreshing ||
+        statusFailed
+      )
+        return;
+      const unstage = section === "staged";
+      const failure = unstage ? "取消暂存失败" : "暂存失败";
+      stagingPending.current = true;
+      setWriting(true);
       try {
-        if (section === "staged") {
-          // 取消暂存
-          const result = await unstageFiles(dir, [filePath]);
-          if (result.code === CodeResult.Success) {
-            await refreshGitStatus(dir);
-          }
+        if (!unstage && !(await saveWorkingTree(dir, files))) return;
+        const result = unstage
+          ? await unstageFiles(dir, files)
+          : await addFilesToStaging(dir, files);
+        if (result.code === CodeResult.Success) {
+          await refreshGitStatus(dir);
         } else {
-          // 添加到暂存区
-          if (!(await saveWorkingTree(dir, [filePath]))) return;
-          const result = await addFilesToStaging(dir, [filePath]);
-          if (result.code === CodeResult.Success) {
-            await refreshGitStatus(dir);
-          }
+          showMessage("error", result.message || failure);
         }
-      } catch (error) {
-        showMessage("error", "操作失败");
+      } catch {
+        showMessage("error", failure);
+      } finally {
+        stagingPending.current = false;
+        setWriting(false);
       }
     },
     [
       getCurrentDir,
-      addFilesToStaging,
-      unstageFiles,
-      refreshGitStatus,
+      loading,
+      statusRefreshing,
+      statusFailed,
       saveWorkingTree,
+      unstageFiles,
+      addFilesToStaging,
+      refreshGitStatus,
     ],
   );
 
@@ -1142,87 +1156,14 @@ function GitWorkspacePanel({
   );
 
   // 切换目录下所有文件的暂存状态
-  const toggleDirStaging = useCallback(
-    async (dirPath: string, section: GitChangeSection) => {
-      const dir = getCurrentDir();
-      if (!dir) return;
-
-      const normalizedDir = normalizePanelGitPath(dirPath);
-      const sectionFiles =
-        section === "staged" ? stagedFilePaths : unstagedFilePaths;
-      const files = sectionFiles.filter((filePath) =>
-        normalizePanelGitPath(filePath).startsWith(normalizedDir + "/"),
-      );
-      if (files.length === 0) return;
-
-      try {
-        if (section === "staged") {
-          // 取消暂存所有文件
-          const result = await unstageFiles(dir, files);
-          if (result.code === CodeResult.Success) {
-            await refreshGitStatus(dir);
-          }
-        } else {
-          // 暂存所有文件
-          if (!(await saveWorkingTree(dir, files))) return;
-          const result = await addFilesToStaging(dir, files);
-          if (result.code === CodeResult.Success) {
-            await refreshGitStatus(dir);
-          }
-        }
-      } catch (error) {
-        showMessage("error", "操作失败");
-      }
-    },
-    [
-      getCurrentDir,
-      stagedFilePaths,
-      unstagedFilePaths,
-      saveWorkingTree,
-      addFilesToStaging,
-      unstageFiles,
-      refreshGitStatus,
-    ],
-  );
-
-  const stageFiles = useCallback(
-    async (files: string[]) => {
-      const dir = getCurrentDir();
-      if (!dir || files.length === 0) return;
-
-      try {
-        if (!(await saveWorkingTree(dir, files))) return;
-        const result = await addFilesToStaging(dir, files);
-        if (result.code === CodeResult.Success) {
-          await refreshGitStatus(dir);
-        } else {
-          showMessage("error", result.message || "暂存失败");
-        }
-      } catch (error) {
-        showMessage("error", "暂存失败");
-      }
-    },
-    [addFilesToStaging, getCurrentDir, refreshGitStatus, saveWorkingTree],
-  );
-
-  const unstageSelectedFiles = useCallback(
-    async (files: string[]) => {
-      const dir = getCurrentDir();
-      if (!dir || files.length === 0) return;
-
-      try {
-        const result = await unstageFiles(dir, files);
-        if (result.code === CodeResult.Success) {
-          await refreshGitStatus(dir);
-        } else {
-          showMessage("error", result.message || "取消暂存失败");
-        }
-      } catch (error) {
-        showMessage("error", "取消暂存失败");
-      }
-    },
-    [getCurrentDir, unstageFiles, refreshGitStatus],
-  );
+  const toggleDirStaging = (dirPath: string, section: GitChangeSection) => {
+    const prefix = normalizePanelGitPath(dirPath) + "/";
+    const paths = section === "staged" ? stagedFilePaths : unstagedFilePaths;
+    return changeStaging(
+      paths.filter((path) => normalizePanelGitPath(path).startsWith(prefix)),
+      section,
+    );
+  };
 
   // 在弹窗打开时固定操作类型和文件列表，任何合法文件名都不能代表“全部”。
   const requestDiscard = (kind: "all" | "directory" | "file", path = "") => {
@@ -1421,7 +1362,7 @@ function GitWorkspacePanel({
           type="checkbox"
           checked={isStagedSection}
           onClick={(event) => event.stopPropagation()}
-          onChange={() => toggleFileStaging(filePath, variant)}
+          onChange={() => changeStaging([filePath], variant)}
           className="mr-2 h-3.5 w-3.5 shrink-0 cursor-pointer rounded"
           style={{ accentColor: "var(--accent-color)" }}
           title={isStagedSection ? "取消暂存" : "暂存更改"}
@@ -1605,11 +1546,7 @@ function GitWorkspacePanel({
             >
               <button
                 type="button"
-                onClick={() =>
-                  isStagedSection
-                    ? unstageSelectedFiles(files)
-                    : stageFiles(files)
-                }
+                onClick={() => changeStaging(files, variant)}
                 data-theme-control="true"
                 className="rounded p-1 transition-colors hover:bg-[var(--hover-bg)]"
                 style={{ color: "var(--text-muted)" }}

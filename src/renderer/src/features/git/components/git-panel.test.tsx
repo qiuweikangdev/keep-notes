@@ -602,6 +602,30 @@ describe("GitPanel", () => {
     expect(electronMocks.pushToRemote).not.toHaveBeenCalled();
   });
 
+  it("reports row staging errors without starting another save on repeat click", async () => {
+    let finish!: (result: unknown) => void;
+    electronMocks.addFilesToStaging.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    await screen.findByText("changed.md");
+    const checkbox = screen.getAllByTitle("暂存更改")[0];
+    fireEvent.click(checkbox);
+    fireEvent.click(checkbox);
+    await waitFor(() =>
+      expect(electronMocks.addFilesToStaging).toHaveBeenCalledOnce(),
+    );
+    expect(electronMocks.flushGitWorkingTree).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "提交" })).toBeDisabled();
+    finish({ code: CodeResult.Fail, message: "暂存失败，仓库正在被占用" });
+    await screen.findByText("暂存失败，仓库正在被占用");
+    expect(screen.getByRole("button", { name: "提交" })).toBeEnabled();
+    expect(electronMocks.getGitStatus).toHaveBeenCalledOnce();
+  });
+
   it("blocks staging a file when its pending write fails", async () => {
     electronMocks.flushGitWorkingTree.mockResolvedValue(false);
     render(<GitPanel isOpen onClose={vi.fn()} />);
