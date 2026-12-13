@@ -24,6 +24,7 @@ import type {
 } from "../shared/types";
 
 const GIT_REMOTE_TIMEOUT_MS = 120_000;
+const GIT_SLOW_PUSH_MS = 3_000;
 
 interface GitInstanceOptions {
   remote?: boolean;
@@ -106,11 +107,30 @@ async function readGitFileContent(
   return `data:${mimeType};base64,${buffer.toString("base64")}`;
 }
 
+// 只在推送开始时取环境变量是否非空，不保存其内容，也不推断 Git 是否实际使用了代理。
+function getGitPushEnvironmentFlags() {
+  const env = process.env;
+  return {
+    // libcurl 的 HTTP 代理只认小写 http_proxy。NO_PROXY 仅声明排除项。
+    hasProxyEnv: Boolean(
+      env.http_proxy ||
+      env.https_proxy ||
+      env.HTTPS_PROXY ||
+      env.all_proxy ||
+      env.ALL_PROXY ||
+      env.GIT_PROXY_COMMAND,
+    ),
+    hasSshAuthSock: Boolean(env.SSH_AUTH_SOCK),
+    hasAskPassEnv: Boolean(env.GIT_ASKPASS || env.SSH_ASKPASS),
+  };
+}
+
 async function measureGitOperation<T>(
   phase: "stage" | "commit" | "push" | "status",
   operation: () => Promise<T>,
   timings?: Record<string, number>,
 ): Promise<T> {
+  const pushFlags = phase === "push" ? getGitPushEnvironmentFlags() : undefined;
   const startedAt = performance.now();
   let success = false;
   try {
@@ -118,14 +138,16 @@ async function measureGitOperation<T>(
     success = true;
     return result;
   } finally {
-    // 只记录阶段和耗时，避免远程地址、文件名或凭据进入诊断日志。
-    const durationMs = Math.round(performance.now() - startedAt);
+    // 慢推送或失败时补充布尔标志，避免远程地址、文件名或凭据进入诊断日志。
+    const elapsedMs = performance.now() - startedAt;
+    const durationMs = Math.round(elapsedMs);
     if (phase !== "status" || durationMs >= 1_000 || !success) {
       console.info("[Git operation]", {
         phase,
         durationMs,
         success,
         ...timings,
+        ...(!success || elapsedMs >= GIT_SLOW_PUSH_MS ? pushFlags : undefined),
       });
     }
   }

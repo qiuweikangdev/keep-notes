@@ -560,3 +560,74 @@ describe("git working tree operations", () => {
     expect(result.message).not.toContain("GitHub");
   });
 });
+
+describe("push environment diagnostics", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    gitMocks.simpleGit.mockReturnValue({
+      env: gitMocks.env,
+      raw: gitMocks.raw,
+    });
+    // 隔离测试进程的环境，断言和日志都不依赖本机设置。
+    for (const key of [
+      "http_proxy",
+      "https_proxy",
+      "HTTPS_PROXY",
+      "all_proxy",
+      "ALL_PROXY",
+      "GIT_PROXY_COMMAND",
+      "SSH_AUTH_SOCK",
+      "GIT_ASKPASS",
+      "SSH_ASKPASS",
+    ]) {
+      vi.stubEnv(key, undefined);
+    }
+  });
+
+  it.each([
+    [2_999, true, "http_proxy", "GIT_ASKPASS", true],
+    [3_000, true, "HTTPS_PROXY", "GIT_ASKPASS", true],
+    [5, false, "all_proxy", "SSH_ASKPASS", false],
+    [5, false, "GIT_PROXY_COMMAND", null, true],
+    [5, false, null, null, false],
+  ] as const)(
+    "limits diagnostics for a %i ms push (success %s, proxy %s)",
+    async (durationMs, success, proxy, askPass, hasSshAuthSock) => {
+      if (proxy) vi.stubEnv(proxy, "synthetic-proxy");
+      if (askPass) vi.stubEnv(askPass, "synthetic-helper");
+      vi.stubEnv("SSH_AUTH_SOCK", hasSshAuthSock ? "synthetic-socket" : "");
+      vi.stubEnv("NO_PROXY", "*");
+
+      let now = 0;
+      const timer = vi.spyOn(performance, "now").mockImplementation(() => now);
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+      try {
+        gitMocks.raw.mockImplementationOnce(async () => {
+          // 推送进行期间主进程的变化不应影响已启动的 Git 子进程诊断。
+          vi.stubEnv("SSH_AUTH_SOCK", undefined);
+          now = durationMs;
+          if (!success) throw new Error("synthetic-failure");
+        });
+        const result = await push("/notes");
+        expect(result.code).toBe(
+          success ? CodeResult.Success : CodeResult.Fail,
+        );
+        const flags =
+          success && durationMs < 3_000
+            ? {}
+            : {
+                hasProxyEnv: !!proxy,
+                hasSshAuthSock,
+                hasAskPassEnv: !!askPass,
+              };
+        expect(info.mock.calls).toEqual([
+          ["[Git operation]", { phase: "push", success, durationMs, ...flags }],
+        ]);
+        expect(gitMocks.raw).toHaveBeenCalledOnce();
+      } finally {
+        timer.mockRestore();
+        info.mockRestore();
+      }
+    },
+  );
+});
