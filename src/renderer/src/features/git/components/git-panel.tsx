@@ -77,10 +77,11 @@ const DISCARD_ALL_CHANGES = "__ALL_GIT_CHANGES__";
 type GitPanelTab = "changes" | "history";
 type GitFooterOperation = "pull" | "push" | "commit" | "commit-and-push";
 type GitChangeSection = "staged" | "unstaged";
-type GitOperationPhase = "commit" | "push" | "pull" | "refresh";
+type GitOperationPhase = GitFooterOperation | "refresh";
 
 const GIT_OPERATION_LABELS: Record<GitOperationPhase, string> = {
   commit: "正在提交更改…",
+  "commit-and-push": "正在提交并推送到远程…",
   push: "正在推送到远程…",
   pull: "正在从远程拉取…",
   refresh: "正在更新文件状态…",
@@ -405,7 +406,11 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
     selectedCommitHash,
   );
   const getCurrentDir = useCallback(() => currentDir, [currentDir]);
-  const canPush = !loading && (gitStatus?.ahead ?? 0) > 0;
+  const [retryBranch, setRetryBranch] = useState("");
+  const statusBranch = gitStatus?.current || currentBranch;
+  // 首次推送失败的分支可能还没有上游，此时 ahead 为 0 也应允许手动重试。
+  const retryPush = !!retryBranch && statusBranch === retryBranch;
+  const canPush = !loading && (retryPush || (gitStatus?.ahead ?? 0) > 0);
   const isMainDialogOpen = isOpen && isGitRepo !== false;
   const { contentRef, dragHandleProps, resizeHandleProps } = useResizableDialog(
     {
@@ -418,6 +423,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
   const resetPanelState = useCallback(() => {
     setIsGitRepo(null);
     setCurrentBranch("");
+    setRetryBranch("");
     setBranches([]);
     setGitStatus(null);
     setCommitMessage("");
@@ -838,14 +844,15 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
       setOperationPhase("push");
       const result = await pushToRemote(dir);
       if (result.code === CodeResult.Success) {
+        setRetryBranch("");
         showMessage("success", "推送成功");
         setOperationPhase("refresh");
         await refreshGitStatus(dir);
       } else {
         showMessage("error", result.message || "推送失败");
       }
-    } catch (error) {
-      showMessage("error", "推送失败");
+    } catch {
+      showMessage("error", "推送结果尚未确认，请先核对远程分支再重试。");
     } finally {
       setActiveFooterOperation(null);
       setOperationPhase(null);
@@ -1108,47 +1115,42 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
         setActiveFooterOperation(
           pushAfterCommit ? "commit-and-push" : "commit",
         );
-        setOperationPhase("commit");
+        setOperationPhase(pushAfterCommit ? "commit-and-push" : "commit");
         // 仅提交暂存区时不触碰工作区，避免把部分暂存的剩余改动带入提交。
         if (includeUntracked && !(await saveWorkingTree(dir, allFilePaths)))
           return;
         const options: GitCommitOptions = {
           message,
-          // 本地提交成功后再启动推送，让失败重试只重试网络阶段。
-          push: false,
+          // 同一条 IPC 在仓库写锁内完成两步，避免其他窗口在提交后切换 HEAD。
+          push: pushAfterCommit,
           // 状态列表已经包含当前所有待提交文件，按路径暂存可避免 `git add .` 扫描整个工作区。
           files: includeUntracked ? allFilePaths : [],
         };
         const result = await commitChanges(dir, options);
-        if (result.code === CodeResult.Success) {
-          setCommitMessage("");
-          resetHistory();
-          if (pushAfterCommit) {
-            setOperationPhase("push");
-            try {
-              const pushResult = await pushToRemote(dir);
-              if (pushResult.code === CodeResult.Success) {
-                showMessage("success", "提交并推送成功");
-              } else {
-                showMessage(
-                  "error",
-                  `提交成功，但推送失败：${pushResult.message || "请点击推送重试"}`,
-                );
-              }
-            } catch {
-              showMessage("error", "提交成功，但推送失败，请点击推送重试");
-            }
-          } else {
-            showMessage("success", "提交成功");
-          }
-          // 推送立即接在提交之后，最后统一刷新；推送失败也要同步本地已提交的状态。
-          setOperationPhase("refresh");
-          await refreshGitStatus(dir);
-        } else {
+        if (result.code !== CodeResult.Success && !result.committed) {
           showMessage("error", result.message || "提交失败");
+          return;
         }
-      } catch (error) {
-        showMessage("error", "提交失败");
+        setCommitMessage("");
+        resetHistory();
+        if (result.code === CodeResult.Success) {
+          if (pushAfterCommit) setRetryBranch("");
+          showMessage(
+            "success",
+            pushAfterCommit ? "提交并推送成功" : "提交成功",
+          );
+        } else {
+          setRetryBranch(statusBranch);
+          showMessage(
+            "error",
+            result.message || "提交成功，推送结果尚未确认，请先核对远程分支。",
+          );
+        }
+        setOperationPhase("refresh");
+        await refreshGitStatus(dir);
+      } catch {
+        showMessage("error", "提交结果尚未确认，请先核对提交历史再重试。");
+        await refreshGitStatus(dir);
       } finally {
         setActiveFooterOperation(null);
         setOperationPhase(null);
@@ -1163,7 +1165,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
       saveWorkingTree,
       commitChanges,
       resetHistory,
-      pushToRemote,
+      statusBranch,
       refreshGitStatus,
     ],
   );
@@ -2319,6 +2321,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
               <textarea
                 ref={commitMessageRef}
                 id="gitCommitMessage"
+                readOnly={!!activeFooterOperation}
                 value={commitMessage}
                 onChange={(e) => setCommitMessage(e.target.value)}
                 placeholder="提交信息（留空将自动生成）..."
@@ -2334,6 +2337,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
                 <input
                   type="checkbox"
                   id="includeUntracked"
+                  disabled={!!activeFooterOperation}
                   checked={includeUntracked}
                   onChange={(e) => setIncludeUntracked(e.target.checked)}
                   className="h-3.5 w-3.5 cursor-pointer rounded"
