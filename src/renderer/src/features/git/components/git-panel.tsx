@@ -348,7 +348,8 @@ function GitWorkspacePanel({
   const [isGitRepo, setIsGitRepo] = useState<boolean | null>(null);
   const [currentBranch, setCurrentBranch] = useState("");
   const [branches, setBranches] = useState<GitBranch[]>([]);
-  const [commitMessage, setCommitMessage] = useState("");
+  // 提交信息不参与按钮校验。输入时只更新草稿，避免逐字重绘整棵变更树。
+  const commitDraft = useRef("");
   const [includeUntracked, setIncludeUntracked] = useState(true);
   const [writing, setWriting] = useState(false);
   const [activeFooterOperation, setActiveFooterOperation] =
@@ -433,11 +434,16 @@ function GitWorkspacePanel({
     },
   );
 
+  const clearCommitDraft = useCallback(() => {
+    commitDraft.current = "";
+    if (commitMessageRef.current) commitMessageRef.current.value = "";
+  }, []);
+
   const resetPanelState = useCallback(() => {
     setIsGitRepo(null);
     setCurrentBranch("");
     setBranches([]);
-    setCommitMessage("");
+    clearCommitDraft();
     setIncludeUntracked(true);
     setDetectionFailed(false);
     setIsGitInfoLoading(false);
@@ -454,7 +460,7 @@ function GitWorkspacePanel({
     setExpandedSections({ staged: true, unstaged: true });
     setExpandedDirs(new Set());
     closeDiff();
-  }, [closeDiff]);
+  }, [closeDiff, clearCommitDraft]);
 
   const loadGitInfo = useCallback(async () => {
     const dir = getCurrentDir();
@@ -1102,7 +1108,7 @@ function GitWorkspacePanel({
       if (!dir) return;
 
       const subject =
-        commitMessage.trim() || new Date().toLocaleString("zh-CN");
+        commitDraft.current.trim() || new Date().toLocaleString("zh-CN");
 
       try {
         setWriting(true);
@@ -1125,7 +1131,7 @@ function GitWorkspacePanel({
           showMessage("error", result.message || "提交失败");
           return;
         }
-        setCommitMessage("");
+        clearCommitDraft();
         resetHistory();
         if (result.code === CodeResult.Success) {
           if (pushAfterCommit) setRetryBranch("");
@@ -1153,7 +1159,7 @@ function GitWorkspacePanel({
     },
     [
       getCurrentDir,
-      commitMessage,
+      clearCommitDraft,
       includeUntracked,
       allFilePaths,
       saveWorkingTree,
@@ -2243,8 +2249,10 @@ function GitWorkspacePanel({
                 ref={commitMessageRef}
                 id="gitCommitMessage"
                 readOnly={!!activeFooterOperation}
-                value={commitMessage}
-                onChange={(e) => setCommitMessage(e.target.value)}
+                defaultValue={commitDraft.current}
+                onChange={(event) => {
+                  commitDraft.current = event.target.value;
+                }}
                 placeholder="提交信息（留空将自动生成）..."
                 rows={1}
                 className="git-dialog-field h-10 w-full resize-none overflow-hidden rounded-md px-3 py-2.5 text-sm outline-none"

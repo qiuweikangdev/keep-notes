@@ -1,3 +1,4 @@
+import { Profiler } from "react";
 import {
   act,
   cleanup,
@@ -2067,6 +2068,35 @@ describe("GitPanel", () => {
       screen.getByPlaceholderText("提交信息（留空将自动生成）..."),
     ).toHaveValue("");
     expect(diffStoreMock.closeDiff).toHaveBeenCalled();
+  });
+
+  it("retains the draft across tabs without re-rendering file rows on each character", async () => {
+    const onRender = vi.fn();
+    electronMocks.commitChanges.mockResolvedValueOnce({
+      code: CodeResult.Success,
+    });
+    render(
+      <Profiler id="panel" onRender={onRender}>
+        <GitPanel isOpen onClose={vi.fn()} />
+      </Profiler>,
+    );
+    await screen.findByText("changed.md");
+    const input = screen.getByLabelText("提交信息");
+    onRender.mockClear();
+    fireEvent.change(input, { target: { value: "文" } });
+    fireEvent.change(input, { target: { value: "文档修正" } });
+    expect(onRender).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "查看 Git 历史" }));
+    await screen.findByText("feat: add git history");
+    fireEvent.click(screen.getByRole("button", { name: "查看文件状态" }));
+    expect(screen.getByLabelText("提交信息")).toHaveValue("文档修正");
+    fireEvent.click(screen.getByRole("button", { name: "提交" }));
+    await screen.findByText("提交成功");
+    expect(electronMocks.commitChanges).toHaveBeenCalledWith(
+      "/notes",
+      expect.objectContaining({ message: "文档修正" }),
+    );
+    expect(screen.getByLabelText("提交信息")).toHaveValue("");
   });
 
   it("keeps panel state when the workspace tree refreshes without changing root path", async () => {
