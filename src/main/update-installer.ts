@@ -1,12 +1,15 @@
 import { spawn } from "node:child_process";
 import {
+  accessSync,
+  constants,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 const AD_HOC_ENTITLEMENTS = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -33,14 +36,11 @@ interface PrepareMacUpdatePackageOptions {
   writeFile?: (filePath: string, content: string) => void;
 }
 
-interface ReplaceAppWithPreparedUpdateOptions {
+interface PrepareAppReplacementOptions {
   updateAppPath: string;
   currentAppPath: string;
   tempRoot: string;
-  makeDir?: (dirPath: string) => void;
-  removeDir?: (dirPath: string) => void;
-  spawnScript?: (scriptPath: string) => void;
-  writeFile?: (filePath: string, content: string) => void;
+  spawnScript?: (args: string[]) => void;
 }
 
 function runCommand(command: string, args: string[]): Promise<void> {
@@ -177,44 +177,90 @@ export async function prepareMacUpdatePackage({
   return updateAppPath;
 }
 
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, "'\\''")}'`;
-}
-
-function spawnDetachedScript(scriptPath: string): void {
-  spawn("/bin/sh", [scriptPath], {
+function spawnDetachedScript(args: string[]): void {
+  spawn("/bin/sh", args, {
     detached: true,
     stdio: "ignore",
     cwd: "/",
+    env: { ...process.env, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
   }).unref();
 }
 
-export function replaceAppWithPreparedUpdate({
+const REPLACEMENT_SCRIPT = `#!/bin/sh
+set -eu
+pid=$1
+current=$2
+update=$3
+rm -f "$0"
+rmdir "$(dirname "$0")"
+
+# 旧进程仍持有单实例锁时不能替换或重启，超时后保留原应用。
+remaining=30
+while kill -0 "$pid" 2>/dev/null; do
+  [ "$remaining" -gt 0 ] || exit 1
+  sleep 1
+  remaining=$((remaining - 1))
+done
+
+# 先复制到目标所在卷，再通过同卷重命名切换。回退失败时保留备份。
+[ -d "$current" ] && [ -d "$update" ] || exit 1
+stage=$(mktemp -d "$(dirname "$current")/.keep-notes-update.XXXXXX")
+trap 'if [ ! -e "$stage/previous.app" ]; then rm -rf "$stage"; fi' EXIT
+cp -R "$update" "$stage/new.app"
+mv "$current" "$stage/previous.app"
+if mv "$stage/new.app" "$current"; then
+  if open "$current"; then
+    rm -rf "$stage/previous.app"
+    exit 0
+  fi
+  mv "$current" "$stage/new.app"
+fi
+mv "$stage/previous.app" "$current"
+exit 1
+`;
+
+// 退出前检查目标和写入脚本，只有收到最终 quit 事件才启动替换进程。
+export function prepareAppReplacement({
   updateAppPath,
   currentAppPath,
   tempRoot,
-  makeDir = (dirPath) => mkdirSync(dirPath, { recursive: true }),
-  removeDir = (dirPath) => rmSync(dirPath, { recursive: true, force: true }),
   spawnScript = spawnDetachedScript,
-  writeFile = writeFileSync,
-}: ReplaceAppWithPreparedUpdateOptions): void {
-  const tmpDir = join(tempRoot, "keep-notes-update-install");
-  removeDir(tmpDir);
-  makeDir(tmpDir);
-
+}: PrepareAppReplacementOptions) {
+  for (const path of [currentAppPath, updateAppPath]) {
+    if (
+      !isAbsolute(path) ||
+      !path.endsWith(".app") ||
+      !lstatSync(path).isDirectory()
+    ) {
+      throw new Error("macOS 应用路径无效。");
+    }
+    accessSync(path, constants.R_OK);
+  }
+  accessSync(dirname(currentAppPath), constants.W_OK);
+  const tmpDir = mkdtempSync(join(tempRoot, "keep-notes-update-install-"));
   const scriptPath = join(tmpDir, "replace.sh");
-  const script = `#!/bin/bash
-set -e
-
-# 等待旧应用完全退出后再替换 .app，避免 macOS 仍占用可执行文件。
-sleep 2
-
-rm -rf ${shellQuote(currentAppPath)}
-cp -R ${shellQuote(updateAppPath)} ${shellQuote(currentAppPath)}
-open ${shellQuote(currentAppPath)}
-rm -rf ${shellQuote(tmpDir)}
-`;
-
-  writeFile(scriptPath, script);
-  spawnScript(scriptPath);
+  try {
+    writeFileSync(scriptPath, REPLACEMENT_SCRIPT);
+  } catch (error) {
+    rmSync(tmpDir, { recursive: true, force: true });
+    throw error;
+  }
+  let pending = true;
+  return {
+    start() {
+      if (!pending) return;
+      pending = false;
+      spawnScript([
+        scriptPath,
+        String(process.pid),
+        currentAppPath,
+        updateAppPath,
+      ]);
+    },
+    cancel() {
+      if (!pending) return;
+      pending = false;
+      rmSync(tmpDir, { recursive: true, force: true });
+    },
+  };
 }

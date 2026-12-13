@@ -11,7 +11,7 @@ import { APP_AUTHOR, APP_REPOSITORY_URL } from "../shared/constants";
 import type { AppInfo, AppUpdateState } from "../shared/types";
 import {
   prepareMacUpdatePackage,
-  replaceAppWithPreparedUpdate,
+  prepareAppReplacement,
 } from "./update-installer";
 
 const { autoUpdater, CancellationToken: CancellationTokenCtor } =
@@ -37,7 +37,9 @@ interface AppLike {
   getVersion: () => string;
   isPackaged: boolean;
   getPath: typeof app.getPath;
-  quit?: () => void;
+  quit: () => void;
+  once: (event: "quit", listener: () => void) => void;
+  removeListener: (event: "quit", listener: () => void) => void;
 }
 
 interface ShellLike {
@@ -63,7 +65,7 @@ export class AppUpdateController {
   private state: AppUpdateState;
   /** macOS 上下载完成后的更新包 .app 路径（用于绕过 ShipIt 的替换脚本） */
   private pendingUpdateAppPath: string | null = null;
-  private releaseWindows: (() => void) | null = null;
+  private cancelQuit: (() => void) | null = null;
 
   constructor(options: AppUpdateControllerOptions = {}) {
     this.app = options.app ?? app;
@@ -228,16 +230,15 @@ export class AppUpdateController {
         release();
         return;
       }
-      this.releaseWindows = release;
-      this.startInstallation();
+      this.startInstallation(release);
     } catch (error) {
       this.installFailed(error);
     }
   }
 
   private installFailed(error: unknown) {
-    this.releaseWindows?.();
-    this.releaseWindows = null;
+    this.cancelQuit?.();
+    this.cancelQuit = null;
     this.setState({
       ...this.state,
       status: "downloaded",
@@ -245,28 +246,34 @@ export class AppUpdateController {
     });
   }
 
-  private startInstallation(): void {
+  private startInstallation(release: () => void): void {
+    // 只有最终 quit 才能启动替换。如果系统中止退出，撤下监听，避免之后的普通退出安装旧包。
+    let replacement: ReturnType<typeof prepareAppReplacement> | undefined;
+    const onQuit = () => {
+      clearTimeout(timeout);
+      this.cancelQuit = null;
+      replacement?.start();
+    };
+    const timeout = setTimeout(() => {
+      this.installFailed(new Error("应用未能退出，已暂停安装，请重试。"));
+    }, 10000);
+    this.cancelQuit = () => {
+      clearTimeout(timeout);
+      this.app.removeListener("quit", onQuit);
+      release();
+      replacement?.cancel();
+    };
+    this.app.once("quit", onQuit);
     if (this.platform === "darwin") {
-      if (!this.pendingUpdateAppPath) {
-        this.setState({
-          status: "error",
-          currentVersion: this.app.getVersion(),
-          version: this.state.version,
-          message: "更新包尚未准备完成，请重新下载更新。",
-        });
-        return;
-      }
-
-      const currentAppPath = this.getAppBundlePath();
-      replaceAppWithPreparedUpdate({
+      if (!this.pendingUpdateAppPath) throw new Error("请重新下载更新包。");
+      replacement = prepareAppReplacement({
         updateAppPath: this.pendingUpdateAppPath,
-        currentAppPath,
+        currentAppPath: this.getAppBundlePath(),
         tempRoot: this.app.getPath("temp"),
       });
-      this.app.quit?.() ?? app.quit();
+      this.app.quit();
       return;
     }
-
     this.updater.quitAndInstall(false, true);
   }
 

@@ -1,6 +1,9 @@
 import { EventEmitter } from "node:events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { prepareMacUpdatePackage } from "./update-installer";
+import {
+  prepareAppReplacement,
+  prepareMacUpdatePackage,
+} from "./update-installer";
 import { AppUpdateController } from "./updater";
 import type { AppUpdateState } from "../shared/types";
 
@@ -26,7 +29,7 @@ vi.mock("electron-updater", () => ({
 
 vi.mock("./update-installer", () => ({
   prepareMacUpdatePackage: vi.fn(),
-  replaceAppWithPreparedUpdate: vi.fn(),
+  prepareAppReplacement: vi.fn(),
 }));
 
 class FakeUpdater extends EventEmitter {
@@ -39,10 +42,18 @@ class FakeUpdater extends EventEmitter {
 
 describe("AppUpdateController", () => {
   let updater: FakeUpdater;
+  const quit = vi.fn();
+  const lifecycle = new EventEmitter();
+  const replacement = { start: vi.fn(), cancel: vi.fn() };
   let cancel: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     updater = new FakeUpdater();
+    lifecycle.removeAllListeners();
+    quit.mockReset();
+    replacement.start.mockReset();
+    replacement.cancel.mockReset();
+    vi.mocked(prepareAppReplacement).mockReset().mockReturnValue(replacement);
     cancel = vi.fn();
     vi.mocked(prepareMacUpdatePackage).mockReset();
     vi.mocked(prepareMacUpdatePackage).mockResolvedValue("/tmp/Keep Notes.app");
@@ -57,7 +68,9 @@ describe("AppUpdateController", () => {
           name === "temp"
             ? "/tmp"
             : "/Applications/Keep Notes.app/Contents/MacOS/Keep Notes",
-        quit: vi.fn(),
+        quit,
+        once: lifecycle.once.bind(lifecycle),
+        removeListener: lifecycle.removeListener.bind(lifecycle),
       },
       updater: updater as never,
       shell: {
@@ -161,6 +174,64 @@ describe("AppUpdateController", () => {
     updater.emit("error", new Error("安装失败"));
     expect(release).toHaveBeenCalledOnce();
     expect(controller.getState().status).toBe("downloaded");
+  });
+
+  async function readyMacUpdate() {
+    const controller = createController();
+    updater.emit("update-available", { version: "2.1.0" });
+    updater.downloadUpdate.mockImplementation(async () => {
+      updater.emit("update-downloaded", { version: "2.1.0" });
+      return ["/cache/update.zip"];
+    });
+    await controller.downloadUpdate();
+    return controller;
+  }
+
+  it("requests one quit after saving and waits for final quit before replacing the app", async () => {
+    const controller = await readyMacUpdate();
+    const save = vi.fn().mockResolvedValue(vi.fn());
+    await controller.installUpdate(save);
+    await controller.installUpdate(save);
+    expect(save).toHaveBeenCalledOnce();
+    expect(prepareAppReplacement).toHaveBeenCalledAfter(save);
+    expect(quit).toHaveBeenCalledOnce();
+    expect(replacement.start).not.toHaveBeenCalled();
+    lifecycle.emit("quit");
+    lifecycle.emit("quit");
+    expect(replacement.start).toHaveBeenCalledOnce();
+  });
+
+  it("keeps all editors open if preparation fails without scheduling an install on later quit", async () => {
+    const controller = await readyMacUpdate();
+    const release = vi.fn();
+    vi.mocked(prepareAppReplacement).mockImplementationOnce(() => {
+      throw new Error("应用目录不可写");
+    });
+    await controller.installUpdate(async () => release);
+    expect(quit).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
+    expect(controller.getState()).toMatchObject({
+      status: "downloaded",
+      message: "应用目录不可写",
+    });
+    expect(lifecycle.listenerCount("quit")).toBe(0);
+  });
+
+  it("restores window protection and disarms the install when quitting stalls", async () => {
+    vi.useFakeTimers();
+    try {
+      const controller = await readyMacUpdate();
+      const release = vi.fn();
+      await controller.installUpdate(async () => release);
+      vi.advanceTimersByTime(10000);
+      expect(controller.getState().status).toBe("downloaded");
+      expect(release).toHaveBeenCalledOnce();
+      expect(replacement.cancel).toHaveBeenCalledOnce();
+      lifecycle.emit("quit");
+      expect(replacement.start).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("prepares downloaded macOS zip updates before installation", async () => {
