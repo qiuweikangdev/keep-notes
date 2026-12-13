@@ -950,9 +950,36 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
         const fullPath = dir + sep + normalizedFile;
 
         const readGitContent = async (source: "HEAD" | "INDEX") => {
-          const result = await getFileHeadContent(dir, filePath, source);
-          if (result.imagePreviewError) throw new Error(result.message);
-          return result.code === CodeResult.Success ? (result.data ?? "") : "";
+          // 只有已知不存在的版本才是空侧，读取失败不能伪装成整篇新增或删除。
+          const previousPath =
+            source === "HEAD"
+              ? gitStatus?.renamed.find((file) => file.to === filePath)?.from
+              : undefined;
+          if (
+            source === "HEAD" &&
+            !previousPath &&
+            gitStatus?.created.includes(filePath)
+          )
+            return "";
+          if (
+            source === "INDEX" &&
+            (variant === "staged"
+              ? isDeleted
+              : gitStatus?.not_added.includes(filePath))
+          )
+            return "";
+          const result = await getFileHeadContent(
+            dir,
+            previousPath ?? filePath,
+            source,
+          );
+          if (
+            result.code !== CodeResult.Success ||
+            result.imagePreviewError ||
+            typeof result.data !== "string"
+          )
+            throw new Error(result.message);
+          return result.data;
         };
         const readWorkingContent = async () => {
           if (isDeleted) return "";
@@ -967,7 +994,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
             .getState()
             .panelGroups.flatMap((group) => group.tabs)
             .find((tab) => tab.filePath === fullPath);
-          if (matchedTab?.content) {
+          if (matchedTab?.loadStatus === "ready") {
             return matchedTab.content;
           }
 
@@ -1003,7 +1030,7 @@ export function GitPanel({ isOpen: requestedOpen, onClose }: GitPanelProps) {
         showMessage("error", "加载文件差异失败");
       }
     },
-    [getCurrentDir, openDiff, beginDiffRequest, getFileHeadContent],
+    [getCurrentDir, openDiff, beginDiffRequest, getFileHeadContent, gitStatus],
   );
 
   const handleDiffCommitFile = useCallback(

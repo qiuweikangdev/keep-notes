@@ -27,6 +27,7 @@ const render = (
   });
 
 const electronMocks = vi.hoisted(() => ({
+  getEditor: vi.fn(),
   flushGitWorkingTree: vi.fn(),
   detectGitRepo: vi.fn(),
   getBranches: vi.fn(),
@@ -78,10 +79,7 @@ vi.mock("@/store/tree.store", () => ({
 
 vi.mock("@/store/editor.store", () => ({
   useEditorStore: {
-    getState: () => ({
-      filePath: "/notes/changed.md",
-      panelGroups: [],
-    }),
+    getState: electronMocks.getEditor,
   },
 }));
 
@@ -107,6 +105,10 @@ describe("GitPanel", () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
+    electronMocks.getEditor.mockReturnValue({
+      filePath: "/notes/changed.md",
+      panelGroups: [],
+    });
     Object.defineProperty(window, "electronAPI", {
       configurable: true,
       value: {
@@ -1073,6 +1075,39 @@ describe("GitPanel", () => {
     row.focus();
     await user.keyboard("{Enter}");
     expect(diffStoreMock.openDiff).toHaveBeenCalledOnce();
+  });
+
+  it("uses an intentionally emptied editor buffer for an unstaged comparison", async () => {
+    electronMocks.getEditor.mockReturnValue({
+      panelGroups: [
+        {
+          tabs: [
+            { filePath: "/notes/changed.md", loadStatus: "ready", content: "" },
+          ],
+        },
+      ],
+    });
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByText("changed.md"));
+    await waitFor(() =>
+      expect(diffStoreMock.openDiff).toHaveBeenCalledWith(
+        "changed.md",
+        "index content",
+        "",
+        expect.objectContaining({ source: "worktree" }),
+      ),
+    );
+    expect(window.electronAPI.readFile).not.toHaveBeenCalled();
+  });
+
+  it("does not turn an unavailable index version into an empty file", async () => {
+    electronMocks.getFileHeadContent.mockResolvedValueOnce({
+      code: CodeResult.Fail,
+    });
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByText("changed.md"));
+    await screen.findByText("加载文件差异失败");
+    expect(diffStoreMock.openDiff).not.toHaveBeenCalled();
   });
 
   it("opens an unstaged diff between the index and working tree", async () => {
