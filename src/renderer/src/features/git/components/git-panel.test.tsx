@@ -1000,6 +1000,28 @@ describe("GitPanel", () => {
     expect(diffStoreMock.openDiff.mock.calls[0][0]).toBe("removed.md");
   });
 
+  it("reserves row activation for the row itself and preserves native keyboard actions", async () => {
+    const user = userEvent.setup();
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    const row = (await screen.findByText("changed.md")).closest<HTMLElement>(
+      '[role="button"]',
+    )!;
+    within(row).getByRole("checkbox").focus();
+    await user.keyboard(" ");
+    await waitFor(() =>
+      expect(electronMocks.addFilesToStaging).toHaveBeenCalledWith("/notes", [
+        "changed.md",
+      ]),
+    );
+    within(row).getByRole("button", { name: "打开文件" }).focus();
+    await user.keyboard("{Enter}");
+    expect(electronMocks.openFile).toHaveBeenCalledWith("/notes/changed.md");
+    expect(diffStoreMock.openDiff).not.toHaveBeenCalled();
+    row.focus();
+    await user.keyboard("{Enter}");
+    expect(diffStoreMock.openDiff).toHaveBeenCalledOnce();
+  });
+
   it("opens an unstaged diff between the index and working tree", async () => {
     render(<GitPanel isOpen onClose={vi.fn()} />);
 

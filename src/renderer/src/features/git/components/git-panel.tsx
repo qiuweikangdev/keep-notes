@@ -1417,6 +1417,8 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
         tabIndex={0}
         onClick={() => handleDiffFile(filePath, variant, isDeleted)}
         onKeyDown={(event) => {
+          // 子按钮和暂存复选框保留原生键盘行为，仅行自身响应打开差异。
+          if (event.target !== event.currentTarget) return;
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             handleDiffFile(filePath, variant, isDeleted);
