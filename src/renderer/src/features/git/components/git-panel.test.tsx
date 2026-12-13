@@ -787,6 +787,35 @@ describe("GitPanel", () => {
     expect(electronMocks.pushToRemote).not.toHaveBeenCalled();
   });
 
+  it("does not let a previous notification expire a more recent push error", async () => {
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    await screen.findByText("changed.md");
+    vi.useFakeTimers();
+    try {
+      const push = screen.getByRole("button", { name: "推送" });
+      await act(async () => {
+        fireEvent.click(push);
+      });
+      expect(screen.getByText("推送成功")).toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(2500));
+      electronMocks.pushToRemote.mockResolvedValueOnce({
+        code: CodeResult.Fail,
+        message: "请核对远程分支再重试",
+      });
+      await act(async () => {
+        fireEvent.click(push);
+      });
+      act(() => vi.advanceTimersByTime(1000));
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "请核对远程分支再重试",
+      );
+      act(() => vi.advanceTimersByTime(5000));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not push when the local commit fails", async () => {
     electronMocks.commitChanges.mockResolvedValue({
       code: CodeResult.Fail,

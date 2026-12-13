@@ -882,8 +882,17 @@ function GitWorkspacePanel({
 
   const showMessage = (type: "success" | "error", text: string) => {
     setMessage({ type, text });
-    setTimeout(() => setMessage(null), 3000);
   };
+
+  useEffect(() => {
+    if (!message || !isOpen) return;
+    // 连续操作时只保留最新提示的定时器，给较长的错误说明留出阅读时间。
+    const timer = window.setTimeout(
+      () => setMessage(null),
+      message.type === "error" ? 6000 : 3000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [message, isOpen]);
 
   // 打开文件
   const handleOpenFile = useCallback(
@@ -1092,7 +1101,7 @@ function GitWorkspacePanel({
       const dir = getCurrentDir();
       if (!dir) return;
 
-      const message =
+      const subject =
         commitMessage.trim() || new Date().toLocaleString("zh-CN");
 
       try {
@@ -1105,7 +1114,7 @@ function GitWorkspacePanel({
         if (includeUntracked && !(await saveWorkingTree(dir, allFilePaths)))
           return;
         const options: GitCommitOptions = {
-          message,
+          message: subject,
           // 同一条 IPC 在仓库写锁内完成两步，避免其他窗口在提交后切换 HEAD。
           push: pushAfterCommit,
           // 状态列表已经包含当前所有待提交文件，按路径暂存可避免 `git add .` 扫描整个工作区。
@@ -1987,7 +1996,8 @@ function GitWorkspacePanel({
         {/* 消息提示 */}
         {message && (
           <div
-            className="mx-5 mt-3 flex items-center gap-2 rounded-md px-3 py-2 text-sm"
+            role={message.type === "error" ? "alert" : "status"}
+            className="mx-5 mt-3 flex max-h-24 shrink-0 items-center gap-2 overflow-y-auto rounded-md px-3 py-2 text-sm [overflow-wrap:anywhere]"
             style={{
               backgroundColor:
                 message.type === "success"
@@ -2001,7 +2011,7 @@ function GitWorkspacePanel({
             ) : (
               <X className="h-4 w-4" />
             )}
-            {message.text}
+            <span className="min-w-0">{message.text}</span>
           </div>
         )}
 
