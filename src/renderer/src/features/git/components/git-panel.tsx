@@ -22,9 +22,8 @@ import type {
   GitBranch,
   GitCommitOptions,
   GitCommitChangedFile,
-  GitCommitDetail,
-  GitCommitLogItem,
 } from "@/types";
+import { useGitHistory } from "../lib/use-git-history";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
@@ -75,7 +74,6 @@ interface GitPanelProps {
 const normalizePanelGitPath = (filePath: string) =>
   filePath.replace(/\\/g, "/");
 
-const GIT_HISTORY_PAGE_SIZE = 5;
 const DISCARD_ALL_CHANGES = "__ALL_GIT_CHANGES__";
 
 type GitPanelTab = "changes" | "history";
@@ -358,13 +356,6 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
   }>({ open: false, filePath: "" });
   const [treeView, setTreeView] = useState(false);
   const [activeTab, setActiveTab] = useState<GitPanelTab>("changes");
-  const [commitHistory, setCommitHistory] = useState<GitCommitLogItem[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyHasMore, setHistoryHasMore] = useState(true);
-  const [selectedCommitHash, setSelectedCommitHash] = useState("");
-  const [selectedCommitDetail, setSelectedCommitDetail] =
-    useState<GitCommitDetail | null>(null);
-  const [commitDetailLoading, setCommitDetailLoading] = useState(false);
   const [expandedSections, setExpandedSections] = useState({
     staged: true,
     unstaged: true,
@@ -375,6 +366,23 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
   const updateContent = useDiffStore((state) => state.updateContent);
 
   const currentDir = treeRoot?.key || "";
+  const {
+    history,
+    selection,
+    loadHistory,
+    selectCommit,
+    clearSelection,
+    resetHistory,
+  } = useGitHistory({
+    root: isOpen && isGitRepo ? currentDir : "",
+    branch: currentBranch,
+    visible: activeTab === "history",
+    getCommitHistory,
+    getCommitDetail,
+  });
+  const commitHistory = history?.items ?? [];
+  const selectedCommitHash = selection?.hash ?? "";
+  const selectedCommitDetail = selection?.detail;
   const getCurrentDir = useCallback(() => currentDir, [currentDir]);
   const canPush = !loading && (gitStatus?.ahead ?? 0) > 0;
   const isMainDialogOpen = isOpen && isGitRepo !== false;
@@ -408,12 +416,6 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
     setConfirmDialog({ open: false, filePath: "" });
     setTreeView(false);
     setActiveTab("changes");
-    setCommitHistory([]);
-    setHistoryLoading(false);
-    setHistoryHasMore(true);
-    setSelectedCommitHash("");
-    setSelectedCommitDetail(null);
-    setCommitDetailLoading(false);
     setExpandedSections({ staged: true, unstaged: true });
     setExpandedDirs(new Set());
     closeDiff();
@@ -568,90 +570,10 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
     };
   }, [isOpen, getCurrentDir, refreshGitStatus]);
 
-  const loadCommitHistory = useCallback(
-    async (mode: "reset" | "append" = "reset") => {
-      const dir = getCurrentDir();
-      if (!dir || historyLoading) return;
-
-      const skip = mode === "append" ? commitHistory.length : 0;
-
-      try {
-        setHistoryLoading(true);
-        const result = await getCommitHistory(dir, skip, GIT_HISTORY_PAGE_SIZE);
-        if (result.code === CodeResult.Success && result.data) {
-          setCommitHistory((prev) =>
-            mode === "append" ? [...prev, ...result.data!] : result.data!,
-          );
-          setHistoryHasMore(result.data.length === GIT_HISTORY_PAGE_SIZE);
-          if (mode === "reset") {
-            setSelectedCommitHash("");
-            setSelectedCommitDetail(null);
-          }
-        } else {
-          showMessage("error", result.message || "加载 Git 历史失败");
-        }
-      } catch (error) {
-        showMessage("error", "加载 Git 历史失败");
-      } finally {
-        setHistoryLoading(false);
-      }
-    },
-    [getCurrentDir, historyLoading, commitHistory.length, getCommitHistory],
-  );
-
-  useEffect(() => {
-    if (
-      isOpen &&
-      isGitRepo &&
-      activeTab === "history" &&
-      commitHistory.length === 0 &&
-      !historyLoading
-    ) {
-      loadCommitHistory("reset");
-    }
-  }, [
-    isOpen,
-    isGitRepo,
-    activeTab,
-    commitHistory.length,
-    historyLoading,
-    loadCommitHistory,
-  ]);
-
-  const handleSelectCommit = useCallback(
-    async (commit: GitCommitLogItem) => {
-      const dir = getCurrentDir();
-      if (!dir) return;
-      if (selectedCommitHash === commit.hash && selectedCommitDetail) return;
-
-      setSelectedCommitHash(commit.hash);
-      setCommitDetailLoading(true);
-      setSelectedCommitDetail(null);
-
-      try {
-        const result = await getCommitDetail(dir, commit.hash);
-        if (result.code === CodeResult.Success && result.data) {
-          setSelectedCommitDetail(result.data);
-        } else {
-          showMessage("error", result.message || "加载提交详情失败");
-        }
-      } catch (error) {
-        showMessage("error", "加载提交详情失败");
-      } finally {
-        setCommitDetailLoading(false);
-      }
-    },
-    [getCurrentDir, selectedCommitHash, selectedCommitDetail, getCommitDetail],
-  );
-
-  const handleSwitchTab = useCallback((nextTab: GitPanelTab) => {
+  const handleSwitchTab = (nextTab: GitPanelTab) => {
+    if (nextTab !== activeTab) clearSelection();
     setActiveTab(nextTab);
-    if (nextTab === "history") {
-      setSelectedCommitHash("");
-      setSelectedCommitDetail(null);
-      setCommitDetailLoading(false);
-    }
-  }, []);
+  };
 
   // 切换目录展开状态
   const toggleDir = useCallback((dirPath: string) => {
@@ -898,6 +820,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
       const result = await pullFromRemote(dir);
       if (result.code === CodeResult.Success) {
         showMessage("success", "拉取成功");
+        resetHistory();
         setOperationPhase("refresh");
         await Promise.all([loadGitInfo(), refreshCurrentWorkspace(dir)]);
       } else {
@@ -913,6 +836,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
   }, [
     getCurrentDir,
     pullFromRemote,
+    resetHistory,
     loadGitInfo,
     refreshCurrentWorkspace,
     saveWorkingTree,
@@ -1173,10 +1097,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
         const result = await commitChanges(dir, options);
         if (result.code === CodeResult.Success) {
           setCommitMessage("");
-          setCommitHistory([]);
-          setHistoryHasMore(true);
-          setSelectedCommitHash("");
-          setSelectedCommitDetail(null);
+          resetHistory();
           if (pushAfterCommit) {
             setOperationPhase("push");
             try {
@@ -1216,6 +1137,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
       allFilePaths,
       saveWorkingTree,
       commitChanges,
+      resetHistory,
       pushToRemote,
       refreshGitStatus,
     ],
@@ -1743,7 +1665,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
           <button
             key={commit.hash}
             type="button"
-            onClick={() => handleSelectCommit(commit)}
+            onClick={() => void selectCommit(commit.hash)}
             data-selection-surface="true"
             data-selected={selected ? "true" : undefined}
             aria-pressed={selected}
@@ -1784,7 +1706,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
         );
       })}
 
-      {historyLoading && (
+      {history?.loading && (
         <div
           className="px-4 py-6 text-center text-sm"
           style={{ color: "var(--text-muted)" }}
@@ -1793,25 +1715,54 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
         </div>
       )}
 
-      {!historyLoading && commitHistory.length === 0 && (
+      {history?.error && (
         <div
-          className="flex items-center justify-center px-4 py-10 text-sm"
-          style={{ color: "var(--text-muted)" }}
+          role="alert"
+          className="px-4 py-3 text-sm [overflow-wrap:anywhere]"
         >
-          暂无提交记录
+          {history.error}
+          <button
+            type="button"
+            className="ml-2 text-[var(--accent-color)]"
+            onClick={() => void loadHistory()}
+          >
+            重试加载历史
+          </button>
         </div>
       )}
+      {history &&
+        !history.loading &&
+        !history.error &&
+        commitHistory.length === 0 && (
+          <div
+            className="flex items-center justify-center px-4 py-10 text-sm"
+            style={{ color: "var(--text-muted)" }}
+          >
+            暂无提交记录
+          </div>
+        )}
 
-      {(selectedCommitDetail || commitDetailLoading || selectedCommitHash) && (
+      {selection && (
         <div className="px-4 py-3">
-          {commitDetailLoading ? (
+          {selection.error ? (
+            <div role="alert" className="text-sm [overflow-wrap:anywhere]">
+              {selection.error}
+              <button
+                type="button"
+                className="ml-2 text-[var(--accent-color)]"
+                onClick={() => void selectCommit(selection.hash)}
+              >
+                重试加载详情
+              </button>
+            </div>
+          ) : !selectedCommitDetail ? (
             <div
               className="py-6 text-center text-sm"
               style={{ color: "var(--text-muted)" }}
             >
               加载提交详情...
             </div>
-          ) : selectedCommitDetail ? (
+          ) : (
             <div
               data-git-history-detail="true"
               className="border-t"
@@ -1951,7 +1902,7 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
                 )}
               </div>
             </div>
-          ) : null}
+          )}
         </div>
       )}
     </div>
@@ -2473,12 +2424,12 @@ export function GitPanel({ isOpen, onClose }: GitPanelProps) {
             </div>
           ) : (
             <div className="flex items-center gap-1 text-xs">
-              {historyHasMore && commitHistory.length > 0 ? (
+              {history?.hasMore && commitHistory.length > 0 ? (
                 <GitPanelTooltip label="加载更多历史" side="bottom" align="end">
                   <button
                     type="button"
-                    onClick={() => loadCommitHistory("append")}
-                    disabled={historyLoading}
+                    onClick={() => void loadHistory()}
+                    disabled={history.loading}
                     data-theme-control="true"
                     className="flex h-8 w-8 items-center justify-center rounded-md disabled:opacity-50"
                     style={{ color: "var(--text-muted)" }}

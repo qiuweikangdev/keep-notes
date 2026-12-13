@@ -1497,6 +1497,30 @@ describe("GitPanel", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("retries history only on request and refreshes it after pulling", async () => {
+    electronMocks.getCommitHistory
+      .mockResolvedValueOnce({ code: CodeResult.Fail, message: "历史暂不可用" })
+      .mockResolvedValueOnce({ code: CodeResult.Success, data: [] });
+    electronMocks.pullFromRemote.mockResolvedValueOnce({
+      code: CodeResult.Success,
+    });
+    render(<GitPanel isOpen onClose={vi.fn()} />);
+    await screen.findByText("changed.md");
+    const historyButton = screen.getByRole("button", { name: "查看 Git 历史" });
+    fireEvent.click(historyButton);
+    expect(await screen.findByRole("alert")).toHaveTextContent("历史暂不可用");
+    expect(electronMocks.getCommitHistory).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "重试加载历史" }));
+    await screen.findByText("暂无提交记录");
+    expect(electronMocks.getCommitHistory).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "查看文件状态" }));
+    fireEvent.click(screen.getByRole("button", { name: "拉取" }));
+    await screen.findByText("拉取成功");
+    fireEvent.click(historyButton);
+    await screen.findByText("feat: add git history");
+    expect(electronMocks.getCommitHistory).toHaveBeenCalledTimes(3);
+  });
+
   it("switches between file status and git history with compact icon controls", async () => {
     electronMocks.getCommitHistory
       .mockResolvedValueOnce({
