@@ -1,5 +1,7 @@
 import { EditorView } from "@codemirror/view";
 import { Schema } from "@tiptap/pm/model";
+import { EditorState, TextSelection } from "@tiptap/pm/state";
+import { EditorView as ProseMirrorView } from "@tiptap/pm/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createEditorCodeBlockNodeView } from "./editor-code-block-node-view";
@@ -105,6 +107,73 @@ describe("deferred code editor", () => {
     expect(first.dom.querySelector("code")?.textContent).toBe("替换\n下一行");
     destroyViews.pop()?.();
     expect(callbacks.has(second.dom)).toBe(false);
+  });
+
+  it("keeps code changes delivered after window blur without moving another selection", () => {
+    const first = codeNode("abc");
+    const doc = schema.nodes.doc.create(null, [first, codeNode("xyz")]);
+    const parent = new ProseMirrorView(document.body, {
+      state: EditorState.create({ doc, schema }),
+      nodeViews: {
+        codeBlock(node, view, getPos) {
+          return createEditorCodeBlockNodeView.call(
+            {
+              renderType: "nodeView",
+              props: { node, editor: { view }, getPos },
+            },
+            {
+              id: "code",
+              props: { language: "text" },
+              content: node.textContent,
+            },
+            { isEditable: true, updateBlock: vi.fn() } as never,
+          );
+        },
+      },
+    });
+    destroyViews.push(() => parent.destroy());
+    const shell = parent.dom.querySelector<HTMLElement>(
+      ".editor-code-block-shell",
+    )!;
+    show(shell, true);
+    const cm = EditorView.findFromDOM(
+      shell.querySelector<HTMLElement>(".cm-editor")!,
+    )!;
+    cm.focus();
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    try {
+      expect(cm.hasFocus).toBe(false);
+      expect(document.activeElement).toBe(cm.contentDOM);
+      cm.dispatch({
+        changes: { from: 1, insert: "中文🌱" },
+        selection: { anchor: 5 },
+        userEvent: "input.type.compose",
+      });
+      expect(parent.state.doc.firstChild?.textContent).toBe("a中文🌱bc");
+      expect(parent.state.selection.head).toBe(6);
+      // 组词最后一次提交可晚于正文选区切换，只映射新选区，不把光标拉回代码块。
+      cm.contentDOM.blur();
+      parent.dispatch(
+        parent.state.tr.setSelection(
+          TextSelection.create(
+            parent.state.doc,
+            parent.state.doc.firstChild!.nodeSize + 2,
+          ),
+        ),
+      );
+      cm.dispatch({
+        changes: { from: 5, insert: "!" },
+        userEvent: "input.type.compose",
+      });
+      expect(parent.state.doc.firstChild?.textContent).toBe("a中文🌱!bc");
+      expect(parent.state.selection.$head.parent.textContent).toBe("xyz");
+      expect(parent.state.selection.$head.parentOffset).toBe(1);
+      parent.dispatch(parent.state.tr.insertText("x", 1));
+      expect(cm.state.doc.toString()).toBe("xa中文🌱!bc");
+      expect(parent.state.doc.firstChild?.textContent).toBe("xa中文🌱!bc");
+    } finally {
+      focus.mockRestore();
+    }
   });
 
   it("activates the selected block before observer delivery and preserves search focus", () => {

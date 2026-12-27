@@ -941,7 +941,11 @@ class EditorCodeBlockNodeView {
 
   private forwardUpdate(update: ViewUpdate) {
     if (update.focusChanged) this.needsHistoryBoundary = true;
-    if (this.isUpdatingFromProseMirror || !this.codeMirror?.hasFocus) return;
+    if (this.isUpdatingFromProseMirror || !this.codeMirror) return;
+    // 窗口失焦后输入法仍可能提交最后一笔。正文必须同步，只有选区跟随当前活动元素。
+    const ownsSelection =
+      this.codeMirror.root.activeElement === this.codeMirror.contentDOM;
+    if (!ownsSelection && !update.docChanged) return;
 
     const view = this.prosemirrorView;
     const getPos = this.getPos;
@@ -1012,9 +1016,11 @@ class EditorCodeBlockNodeView {
       changeOffset += toB - fromB - (toA - fromA);
     });
 
-    tr = tr.setSelection(
-      TextSelection.create(tr.doc, nextSelectionFrom, nextSelectionTo),
-    );
+    if (ownsSelection) {
+      tr = tr.setSelection(
+        TextSelection.create(tr.doc, nextSelectionFrom, nextSelectionTo),
+      );
+    }
     view.dispatch(tr);
     if (isIsolatedInput) this.needsHistoryBoundary = true;
   }
