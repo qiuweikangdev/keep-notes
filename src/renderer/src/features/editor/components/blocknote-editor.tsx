@@ -139,6 +139,7 @@ import {
   normalizeInlineCodeMarkers,
   preserveInlineCodeEditingState,
 } from "../lib/blocknote-schema";
+import { ensureCodeBlockView } from "../lib/editor-code-block-visibility";
 import { getSupportedCodeBlockLanguageId } from "../lib/editor-code-block-languages";
 import {
   configureRichTextUndoHistory,
@@ -153,6 +154,7 @@ import "@/styles/blocknote-overrides.css";
 export { moveCursorAfterUploadedImage } from "../lib/editor-image";
 
 function findCodeMirrorView(root: ParentNode | null) {
+  ensureCodeBlockView(root);
   const editorElement = root?.querySelector<HTMLElement>(
     ".editor-code-block__codemirror .cm-editor",
   );
@@ -2972,6 +2974,7 @@ export function focusEditorOutlineBlock(
 }
 
 function selectCodeMirrorCodeBlockContent(root: Element | null) {
+  ensureCodeBlockView(root);
   const editorElement = root?.querySelector<HTMLElement>(
     ".editor-code-block__codemirror .cm-editor",
   );
@@ -3690,6 +3693,14 @@ function MountedBlockNoteEditor({
           }
           if (runtimeRef.current === runtime) runtimeRef.current = null;
         },
+        hasOpenTab: () =>
+          useEditorStore
+            .getState()
+            .panelGroups.some((group) =>
+              group.tabs.some((tab) =>
+                matchesEditorDocumentPath(tab, normalizedRuntimePath),
+              ),
+            ),
         isDirty: () =>
           useEditorStore
             .getState()

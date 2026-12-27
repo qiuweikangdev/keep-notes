@@ -524,6 +524,32 @@
   min-width: max-content;
 }
 
+/* 屏外代码与 CodeMirror 共享行高和内边距，空行与末行换行也占据完整高度。 */
+.editor-code-block__codemirror .editor-code-block__placeholder {
+  margin: 0;
+  padding: 0.5rem 0.5rem 0.5rem 3rem;
+  font:
+    600 0.88em/1.6rem "SF Mono",
+    "Fira Code",
+    Consolas,
+    "Courier New",
+    monospace;
+  color: var(--editor-code-block-text);
+  background: var(--editor-code-block-bg);
+  white-space: pre;
+  tab-size: 2;
+}
+
+.editor-code-block__placeholder > code {
+  font: inherit;
+  white-space: inherit;
+  padding: 0;
+}
+
+.editor-code-block__placeholder > code::after {
+  content: "\200b";
+}
+
 /* 单色代码块按模式和实际 token 双重识别，兼容未知语言与热更新前已挂载的 NodeView。 */
 :is(
   .editor-code-block-shell[data-highlight-mode="plain"]

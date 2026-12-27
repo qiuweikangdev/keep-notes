@@ -21,6 +21,7 @@ export interface RichDocumentRuntime {
   discardPendingChange?: () => void;
   cancelPendingWork: () => void;
   destroy: () => void;
+  hasOpenTab?: () => boolean;
   isDirty: () => boolean;
   isSaving: () => boolean;
   isReloading: () => boolean;
@@ -349,6 +350,8 @@ export class RichDocumentSessionManager {
       .finally(() => {
         if (this.pendingSerializations.get(normalizedPath) === serialization) {
           this.pendingSerializations.delete(normalizedPath);
+          if (!this.records.get(normalizedPath)?.visibleBindings.size)
+            this.finishMutation();
         }
       });
     this.pendingSerializations.set(normalizedPath, serialization);
@@ -378,6 +381,10 @@ export class RichDocumentSessionManager {
         this.runtimeListeners.delete(normalizedPath);
       }
     };
+  }
+
+  pruneIdleSessions(): void {
+    this.finishMutation();
   }
 
   getSnapshot(): string[] {
@@ -533,8 +540,19 @@ export class RichDocumentSessionManager {
         runtime &&
         !runtime.isDirty() &&
         !runtime.isSaving() &&
-        !runtime.isReloading()
+        !runtime.isReloading() &&
+        !runtime.hasPendingDocumentChange?.() &&
+        !this.pendingSerializations.has(record.path)
       ) {
+        // 文档的最后一个标签已关闭时只留解析缓存。仍有标签的会话保留原 DOM 和撤销历史。
+        if (runtime.hasOpenTab?.() === false) {
+          const registration = this.runtimeRegistrations.get(record.path);
+          if (registration?.runtime === runtime) {
+            this.releaseRuntime(record, registration);
+            this.deleteUnretainedRecord(record);
+          }
+          continue;
+        }
         candidates.push(record);
       }
     }

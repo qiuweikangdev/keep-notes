@@ -63,6 +63,7 @@ function tableBlockId(wrapper: HTMLElement): string | undefined {
 export class RichPaneViewStateRegistry {
   private readonly states = new Map<RichPaneKey, RichPaneViewState>();
   private readonly listeners = new Map<RichPaneKey, Set<() => void>>();
+  private readonly scrolledSurfaces = new WeakSet<HTMLElement>();
   private readonly tableOffsets = new Map<
     RichPaneKey,
     Map<string, number | "end">
@@ -78,6 +79,10 @@ export class RichPaneViewStateRegistry {
     const id = tableBlockId(target);
     if (!id) return;
     const left = target.scrollLeft;
+    const surface = target.closest<HTMLElement>(
+      ".editor-rich-scroll, .rich-virtual-preview__block",
+    );
+    if (surface) this.scrolledSurfaces.add(surface);
     const offsets = this.tableOffsets.get(key);
     if (left <= 0) {
       offsets?.delete(id);
@@ -95,6 +100,9 @@ export class RichPaneViewStateRegistry {
 
   restoreTableScroll(key: RichPaneKey, container: HTMLElement): void {
     const offsets = this.tableOffsets.get(key);
+    // 大文件可能含数百张未横滚的表格，不要在每次切换标签时遍历整份 DOM。
+    if (!offsets && !this.scrolledSurfaces.delete(container)) return;
+    if (offsets) this.scrolledSurfaces.add(container);
     // 可编辑表面会被多个窗格复用，新窗格没有记录时也要清除上一栏的横向偏移。
     for (const wrapper of container.querySelectorAll<HTMLElement>(
       ".tableWrapper",

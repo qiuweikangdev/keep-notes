@@ -544,6 +544,21 @@ const getRetainedRichPathsSnapshot = () =>
   richDocumentSessionManager.getSnapshot();
 
 export function RichDocumentSessionLayer() {
+  useEffect(() => {
+    // 关闭后台标签不会触发可见窗格的卸载回调，标签数减少时也要回收无主会话。
+    const countTabs = () =>
+      useEditorStore
+        .getState()
+        .panelGroups.reduce((count, group) => count + group.tabs.length, 0);
+    let count = countTabs();
+    return useEditorStore.subscribe((state, previous) => {
+      if (state.panelGroups === previous.panelGroups) return;
+      const next = countTabs();
+      const removed = next < count;
+      count = next;
+      if (removed) richDocumentSessionManager.pruneIdleSessions();
+    });
+  }, []);
   const paths = useSyncExternalStore(
     subscribeRetainedRichPaths,
     getRetainedRichPathsSnapshot,

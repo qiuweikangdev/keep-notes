@@ -97,6 +97,48 @@ describe("RichDocumentSessionManager", () => {
     expect(viewStates.read("g1:t1").scrollTop).toBe(240);
   });
 
+  it("releases closed documents before evicting an open tab with undo history", () => {
+    const manager = createManager({ maxBackgroundSessions: 1 });
+    const destroyed: string[] = [];
+    const background = createRuntime("active.md", destroyed);
+    background.hasOpenTab = () => true;
+    manager.registerRuntime("active.md", background);
+    const release = manager.retainVisible("closed.md", {
+      paneKey: "g:t",
+      groupId: "g",
+      tabId: "t",
+    });
+    const closed = createRuntime("closed.md", destroyed);
+    closed.hasOpenTab = () => false;
+    manager.registerRuntime("closed.md", closed);
+    expect(destroyed).toEqual([]);
+    release();
+    expect(destroyed).toEqual(["closed.md"]);
+    expect(manager.getRuntime("active.md")).toBe(background);
+  });
+
+  it("checks inactive tabs again when the final background tab closes", () => {
+    const manager = createManager();
+    const runtime = createRuntime("idle.md", []);
+    let open = true;
+    runtime.hasOpenTab = () => open;
+    manager.registerRuntime("idle.md", runtime);
+    open = false;
+    manager.pruneIdleSessions();
+    expect(manager.getSnapshot()).toEqual([]);
+    expect(runtime.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("does not dispose an unbound document that still has edits to serialize", () => {
+    const manager = createManager({ maxBackgroundSessions: 0 });
+    const pending = createRuntime("pending.md", []);
+    pending.hasOpenTab = () => false;
+    pending.hasPendingDocumentChange = () => true;
+    manager.registerRuntime("pending.md", pending);
+    expect(manager.getRuntime("pending.md")).toBe(pending);
+    expect(pending.destroy).not.toHaveBeenCalled();
+  });
+
   it("defaults to four idle background sessions", () => {
     const destroyed: string[] = [];
     const manager = createManager();
@@ -218,7 +260,7 @@ describe("RichDocumentSessionManager", () => {
       activate.mock.invocationCallOrder[0],
     );
     expect(firstRuntime.surface.parentElement).toBe(document.body);
-    expect(firstRuntime.surface.style.visibility).toBe("hidden");
+    expect(firstRuntime.surface.style.contentVisibility).toBe("hidden");
     expect(secondRuntime.surface.parentElement).toBe(document.body);
     expect(secondRuntime.surface.dataset.activePaneKey).toBe("g2:t2");
     expect(secondHost.firstElementChild).toBeNull();
@@ -275,7 +317,7 @@ describe("RichDocumentSessionManager", () => {
     expect(runtime.restoreViewState).toHaveBeenLastCalledWith(
       expect.objectContaining({ scrollTop: 640 }),
     );
-    expect(runtime.surface.style.visibility).toBe("visible");
+    expect(runtime.surface.style.contentVisibility).toBe("visible");
     expect(runtime.surface.dataset.activePaneKey).toBe("g2:t2");
   });
 
@@ -410,7 +452,7 @@ describe("RichDocumentSessionManager", () => {
 
     expect(manager.deactivateIfActive("second.md", "g2:t2")).toBe(true);
     expect(secondRuntime.surface.parentElement).toBe(document.body);
-    expect(secondRuntime.surface.style.visibility).toBe("hidden");
+    expect(secondRuntime.surface.style.contentVisibility).toBe("hidden");
     expect(manager.getActiveBinding()).toBeNull();
   });
 

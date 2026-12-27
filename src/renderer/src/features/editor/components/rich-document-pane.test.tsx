@@ -368,7 +368,7 @@ describe("RichDocumentPane", () => {
 
     expect(screen.queryByTestId("editor-loading-skeleton")).toBeNull();
     expect(screen.getByTestId("editor-pending-canvas")).toBeInTheDocument();
-    expect(outgoingRuntime.surface.style.visibility).toBe("hidden");
+    expect(outgoingRuntime.surface.style.contentVisibility).toBe("hidden");
     expect(outgoingRuntime.surface.dataset.activePaneKey).toBeUndefined();
     expect(richDocumentSessionManager.getActiveBinding()).toBeNull();
     expect(richDocumentSessionManager.getVisiblePaneKeys(path)).toEqual([]);
@@ -384,7 +384,7 @@ describe("RichDocumentPane", () => {
     });
 
     expect(nextRuntime.surface.dataset.activePaneKey).toBe("group-1:tab-1");
-    expect(outgoingRuntime.surface.style.visibility).toBe("hidden");
+    expect(outgoingRuntime.surface.style.contentVisibility).toBe("hidden");
     expect(richDocumentSessionManager.getVisiblePaneKeys(path)).toEqual([]);
     expect(richDocumentSessionManager.getVisiblePaneKeys(nextPath)).toEqual([
       "group-1:tab-1",
@@ -594,7 +594,7 @@ describe("RichDocumentPane", () => {
     });
 
     expect(firstRuntime.surface.parentElement).toBe(document.body);
-    expect(firstRuntime.surface.style.visibility).toBe("hidden");
+    expect(firstRuntime.surface.style.contentVisibility).toBe("hidden");
     expect(richDocumentSessionManager.getActiveBinding()).toBeNull();
     expect(within(firstPane).getByTestId("virtual-rich-preview")).toBeVisible();
     expect(
@@ -614,7 +614,7 @@ describe("RichDocumentPane", () => {
     expect(secondRuntime.surface.parentElement).not.toBeNull();
     expect(secondRuntime.surface.dataset.activePaneKey).toBe("group-2:tab-2");
     expect(firstRuntime.surface.parentElement).toBe(document.body);
-    expect(firstRuntime.surface.style.visibility).toBe("hidden");
+    expect(firstRuntime.surface.style.contentVisibility).toBe("hidden");
     expect(richDocumentSessionManager.getActivePane(secondPath)).toBe(
       "group-2:tab-2",
     );

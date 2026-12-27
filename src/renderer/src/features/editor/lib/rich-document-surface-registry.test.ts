@@ -112,7 +112,7 @@ describe("RichDocumentSurfaceRegistry", () => {
     expect(surface.style.height).toBe("240px");
     registry.deactivate("C:\\notes\\large.md");
     expect(surface.parentElement).toBe(document.body);
-    expect(surface.style.visibility).toBe("hidden");
+    expect(surface.style.contentVisibility).toBe("hidden");
     expect(surface.style.transform).toBe(
       "translate3d(-100000px, -100000px, 0)",
     );
@@ -139,7 +139,7 @@ describe("RichDocumentSurfaceRegistry", () => {
     registry.deactivate("background.md");
 
     expect(document.querySelectorAll(".bn-editor")).toHaveLength(1);
-    expect(backgroundSurface.style.visibility).toBe("hidden");
+    expect(backgroundSurface.style.contentVisibility).toBe("hidden");
     expect(backgroundSurface.style.transform).toBe(
       "translate3d(-100000px, -100000px, 0)",
     );
@@ -168,10 +168,12 @@ describe("RichDocumentSurfaceRegistry", () => {
     vi.spyOn(surface, "getBoundingClientRect").mockReturnValue(
       rect(340, 120, 360, 240),
     );
-    Object.defineProperty(document, "elementsFromPoint", {
-      configurable: true,
-      value: vi.fn(() => [firstCodeMirror]),
-    });
+    vi.spyOn(firstCodeMirror, "getBoundingClientRect").mockReturnValue(
+      rect(350, 180, 300, 100),
+    );
+    vi.spyOn(secondCodeMirror, "getBoundingClientRect").mockReturnValue(
+      rect(350, 920, 300, 100),
+    );
     vi.spyOn(firstHost, "getBoundingClientRect").mockReturnValue(
       rect(20, 50, 300, 200),
     );
@@ -199,7 +201,7 @@ describe("RichDocumentSurfaceRegistry", () => {
 
     expect(firstRequestMeasure).not.toHaveBeenCalled();
     expect(secondRequestMeasure).not.toHaveBeenCalled();
-    expect(surface.style.visibility).toBe("visible");
+    expect(surface.style.contentVisibility).toBe("visible");
     expect(surface.style.opacity).toBe("0");
 
     scheduledFrames.shift()?.(16);
@@ -409,7 +411,7 @@ describe("RichDocumentSurfaceRegistry", () => {
     registry.deactivate("note.md");
     input.blur();
     expect(surface.parentElement).toBe(document.body);
-    expect(surface.style.visibility).toBe("hidden");
+    expect(surface.style.contentVisibility).toBe("hidden");
     expect(registry.activate("note.md", "g1:t1")).toBe(true);
     expect(focusSpy).toHaveBeenCalledOnce();
     expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
@@ -427,7 +429,7 @@ describe("RichDocumentSurfaceRegistry", () => {
     unregisterHost();
 
     expect(surface.parentElement).toBe(document.body);
-    expect(surface.style.visibility).toBe("hidden");
+    expect(surface.style.contentVisibility).toBe("hidden");
     expect(registry.getActivePaneKey("note.md")).toBeNull();
   });
 });

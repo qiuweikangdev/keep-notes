@@ -1,3 +1,4 @@
+import { ensureCodeBlockView } from "./editor-code-block-visibility";
 import { foldedRanges, unfoldEffect } from "@codemirror/language";
 import { type StateEffect } from "@codemirror/state";
 import { EditorView as CodeMirrorView } from "@codemirror/view";
@@ -52,6 +53,7 @@ export function revealEditorCodeMatch(
   from: number,
   to: number,
 ): boolean {
+  ensureCodeBlockView(block);
   const view = findCodeMirrorView(block);
   if (
     !view ||

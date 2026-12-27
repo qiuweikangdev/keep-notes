@@ -1,3 +1,4 @@
+import { observeCodeBlock } from "./editor-code-block-visibility";
 import { defaultKeymap, indentWithTab } from "@codemirror/commands";
 import {
   bracketMatching,
@@ -482,7 +483,10 @@ let languageListSequence = 0;
 class EditorCodeBlockNodeView {
   public readonly dom: HTMLElement;
 
-  private codeMirror: CodeMirrorView;
+  private codeMirror: CodeMirrorView | null = null;
+  private readonly host: HTMLElement;
+  private readonly stopObserving: () => void;
+  private releaseTimer: number | null = null;
 
   private codeMirrorLanguage = new Compartment();
 
@@ -520,14 +524,14 @@ class EditorCodeBlockNodeView {
   private resizeObserver: ResizeObserver | null = null;
 
   private readonly scheduleCodeMirrorMeasure = () => {
-    if (this.resizeMeasureFrame !== null) return;
+    if (!this.codeMirror || this.resizeMeasureFrame !== null) return;
 
     this.resizeMeasureFrame = window.requestAnimationFrame(() => {
       this.resizeMeasureFrame = null;
       if (!this.dom.isConnected) return;
 
       // 拆分面板初次显示或尺寸变化后，重新测量 CodeMirror，确保行号和高亮视口同步。
-      this.codeMirror.requestMeasure();
+      this.codeMirror?.requestMeasure();
     });
   };
 
@@ -614,39 +618,97 @@ class EditorCodeBlockNodeView {
     body.appendChild(codePane);
     this.dom.append(toolbar, body);
 
-    this.codeMirror = new CodeMirrorView({
-      parent: codeMirrorHost,
+    this.host = codeMirrorHost;
+    this.showPlaceholder();
+    this.dom.addEventListener("mousedown", this.focusCodeMirrorFromShell);
+    this.stopObserving = observeCodeBlock(this.dom, (visible) => {
+      if (visible) {
+        this.mountCodeMirror();
+      } else if (this.codeMirror && this.releaseTimer === null) {
+        // 给快速滚动和标签往返留出缓冲，不在每次越过可见边界时重建视图。
+        this.releaseTimer = window.setTimeout(() => {
+          this.releaseTimer = null;
+          const view = this.codeMirror;
+          if (
+            !view ||
+            view.hasFocus ||
+            view.composing ||
+            this.popover ||
+            this.dom.contains(document.activeElement) ||
+            this.isProseMirrorSelectionInsideBlock() ||
+            foldedRanges(view.state).size
+          )
+            return;
+          this.releaseCodeMirror();
+          this.showPlaceholder();
+        }, 500);
+      }
+    });
+  }
+
+  private readText() {
+    return this.node?.textContent ?? readBlockContentText(this.block);
+  }
+
+  private showPlaceholder() {
+    const pre = document.createElement("pre");
+    pre.className = "editor-code-block__placeholder";
+    pre.tabIndex = 0;
+    const code = document.createElement("code");
+    code.className = "editor-code-block__content";
+    code.textContent = this.readText();
+    pre.appendChild(code);
+    pre.addEventListener("focus", () => this.mountCodeMirror().focus());
+    pre.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      // 快速跳转时首击可能仍命中占位文本，按点击坐标放置光标。
+      const view = this.mountCodeMirror();
+      const position = view.posAtCoords(
+        { x: event.clientX, y: event.clientY },
+        false,
+      );
+      view.focus();
+      view.dispatch({ selection: { anchor: position } });
+    });
+    this.host.replaceChildren(pre);
+  }
+
+  private mountCodeMirror(): CodeMirrorView {
+    if (this.releaseTimer !== null) {
+      window.clearTimeout(this.releaseTimer);
+      this.releaseTimer = null;
+    }
+    if (this.codeMirror) return this.codeMirror;
+    this.host.replaceChildren();
+    const view = new CodeMirrorView({
+      parent: this.host,
       root: getProseMirrorRoot(this.prosemirrorView),
       state: EditorState.create({
-        doc: this.node?.textContent ?? readBlockContentText(block),
+        doc: this.readText(),
         extensions: this.getCodeMirrorExtensions(),
       }),
     });
-    this.codeMirror.contentDOM.addEventListener(
-      "keydown",
-      this.handleNativeKeyDown,
-      true,
-    );
+    this.codeMirror = view;
+    view.contentDOM.addEventListener("keydown", this.handleNativeKeyDown, true);
     this.loadDeferredLanguage(this.language);
     if (typeof ResizeObserver !== "undefined") {
       this.resizeObserver = new ResizeObserver(this.scheduleCodeMirrorMeasure);
       this.resizeObserver.observe(this.dom);
     }
     this.scheduleCodeMirrorMeasure();
-    this.dom.addEventListener("mousedown", this.focusCodeMirrorFromShell);
     this.focusAfterMountFrame = window.requestAnimationFrame(() => {
       this.focusAfterMountFrame = null;
       if (!this.dom.isConnected) {
         return;
       }
-      this.codeMirror.requestMeasure();
+      view.requestMeasure();
       if (!this.isProseMirrorSelectionInsideBlock()) return;
-      if (!this.codeMirror.hasFocus && !this.prosemirrorView?.hasFocus())
-        return;
+      if (!view.hasFocus && !this.prosemirrorView?.hasFocus()) return;
 
       // CodeMirror 在 NodeView 挂载前可能无法测出空行坐标，挂载后重新派发选区以生成光标。
       this.focusCodeMirrorAndRefreshCursor();
     });
+    return view;
   }
 
   public stopEvent = (event: Event) =>
@@ -657,12 +719,19 @@ class EditorCodeBlockNodeView {
   };
 
   public destroy = () => {
-    this.languageLoadGeneration += 1;
+    this.stopObserving();
+    if (this.releaseTimer !== null) window.clearTimeout(this.releaseTimer);
+    this.dom.removeEventListener("mousedown", this.focusCodeMirrorFromShell);
     this.closeLanguagePicker();
     if (this.copyResetTimer !== null) {
       window.clearTimeout(this.copyResetTimer);
       this.copyResetTimer = null;
     }
+    this.releaseCodeMirror();
+  };
+
+  private releaseCodeMirror() {
+    this.languageLoadGeneration += 1;
     if (this.focusAfterMountFrame !== null) {
       window.cancelAnimationFrame(this.focusAfterMountFrame);
       this.focusAfterMountFrame = null;
@@ -673,33 +742,34 @@ class EditorCodeBlockNodeView {
     }
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
-    this.dom.removeEventListener("mousedown", this.focusCodeMirrorFromShell);
-    this.codeMirror.contentDOM.removeEventListener(
+    this.codeMirror?.contentDOM.removeEventListener(
       "keydown",
       this.handleNativeKeyDown,
       true,
     );
-    this.codeMirror.destroy();
-  };
+    this.codeMirror?.destroy();
+    this.codeMirror = null;
+  }
 
   public selectNode = () => {
-    this.codeMirror.focus();
+    this.mountCodeMirror().focus();
   };
 
   public deselectNode = () => {
     // 内部 CodeMirror 同步文本选区时会取消外层节点选区，此时仍需保留代码编辑焦点。
     if (this.isProseMirrorSelectionInsideBlock()) return;
 
-    this.codeMirror.contentDOM.blur();
+    this.codeMirror?.contentDOM.blur();
   };
 
   public setSelection = (anchor: number, head: number) => {
-    this.codeMirror.focus();
+    const view = this.mountCodeMirror();
+    view.focus();
 
     // pane 恢复的外部选择可能落在折叠区内部；CodeMirror 会因此自动展开，需保留原折叠状态。
-    if (isInsideFoldedCodeMirrorRange(this.codeMirror, head)) return;
+    if (isInsideFoldedCodeMirrorRange(view, head)) return;
 
-    this.codeMirror.dispatch({
+    view.dispatch({
       selection: EditorSelection.range(anchor, head),
     });
   };
@@ -708,7 +778,13 @@ class EditorCodeBlockNodeView {
     if (node.type.name !== "codeBlock") return false;
 
     this.node = node;
-    this.syncCodeMirrorDocument(node.textContent);
+    if (this.codeMirror) {
+      this.syncCodeMirrorDocument(node.textContent);
+    } else {
+      const code = this.host.querySelector("code");
+      if (code && code.textContent !== node.textContent)
+        code.textContent = node.textContent;
+    }
     this.setLanguage(this.getLanguage(this.block, node), false);
     this.scheduleCodeMirrorMeasure();
 
@@ -722,15 +798,15 @@ class EditorCodeBlockNodeView {
 
     const contentFrom = position + 1;
     const contentTo =
-      contentFrom +
-      (this.node?.content.size ?? this.codeMirror.state.doc.length);
+      contentFrom + (this.node?.content.size ?? this.readText().length);
 
     return selection.from >= contentFrom && selection.to <= contentTo;
   }
 
   private focusCodeMirrorAndRefreshCursor() {
-    this.codeMirror.focus();
-    this.codeMirror.dispatch({ selection: this.codeMirror.state.selection });
+    const view = this.mountCodeMirror();
+    view.focus();
+    view.dispatch({ selection: view.state.selection });
   }
 
   private getCodeMirrorExtensions(): Extension[] {
@@ -865,7 +941,7 @@ class EditorCodeBlockNodeView {
 
   private forwardUpdate(update: ViewUpdate) {
     if (update.focusChanged) this.needsHistoryBoundary = true;
-    if (this.isUpdatingFromProseMirror || !this.codeMirror.hasFocus) return;
+    if (this.isUpdatingFromProseMirror || !this.codeMirror?.hasFocus) return;
 
     const view = this.prosemirrorView;
     const getPos = this.getPos;
@@ -944,6 +1020,7 @@ class EditorCodeBlockNodeView {
   }
 
   private selectAllCode() {
+    if (!this.codeMirror) return;
     this.codeMirror.dispatch({
       selection: EditorSelection.range(0, this.codeMirror.state.doc.length),
       scrollIntoView: true,
@@ -951,6 +1028,7 @@ class EditorCodeBlockNodeView {
   }
 
   private deleteEmptyCodeBlock() {
+    if (!this.codeMirror) return false;
     const selection = this.codeMirror.state.selection.main;
     const isAtEmptyStart =
       this.codeMirror.state.doc.lines === 1 &&
@@ -985,6 +1063,7 @@ class EditorCodeBlockNodeView {
   }
 
   private syncCodeMirrorDocument(nextCodeText: string) {
+    if (!this.codeMirror) return;
     const previous = this.codeMirror.state.doc.toString();
     if (previous === nextCodeText) return;
 
@@ -1041,13 +1120,13 @@ class EditorCodeBlockNodeView {
       getCodeBlockHighlightMode(normalizedLanguage);
     this.languageButton.querySelector("span")!.textContent =
       getCodeBlockLanguageShortLabel(normalizedLanguage);
-    this.codeMirror.dispatch({
+    this.codeMirror?.dispatch({
       effects: this.codeMirrorLanguage.reconfigure(
         getCodeMirrorLanguageExtension(normalizedLanguage),
       ),
     });
     this.scheduleCodeMirrorMeasure();
-    this.loadDeferredLanguage(normalizedLanguage);
+    if (this.codeMirror) this.loadDeferredLanguage(normalizedLanguage);
 
     if (!shouldDispatch) return;
 
@@ -1078,6 +1157,7 @@ class EditorCodeBlockNodeView {
     void loadCodeBlockLanguageExtension(language).then((extension) => {
       if (
         !extension ||
+        !this.codeMirror ||
         generation !== this.languageLoadGeneration ||
         language !== this.language
       ) {
@@ -1132,7 +1212,7 @@ class EditorCodeBlockNodeView {
       let copied = false;
       try {
         await navigator.clipboard.writeText(
-          this.codeMirror.state.doc.toString(),
+          this.codeMirror?.state.doc.toString() ?? this.readText(),
         );
         copied = true;
       } catch {

@@ -9,39 +9,23 @@ export function normalizeRichDocumentPath(path: string): string {
 }
 
 function requestVisibleCodeMirrorMeasurements(surface: HTMLElement): void {
-  const ownerDocument = surface.ownerDocument;
-  const surfaceBounds = surface.getBoundingClientRect();
-  const editorElements = new Set<HTMLElement>();
-  const activeEditor =
-    ownerDocument.activeElement?.closest<HTMLElement>(".cm-editor");
-  if (activeEditor && surface.contains(activeEditor)) {
-    editorElements.add(activeEditor);
-  }
-
-  if (
-    surfaceBounds.width > 0 &&
-    surfaceBounds.height > 0 &&
-    typeof ownerDocument.elementsFromPoint === "function"
-  ) {
-    const x = surfaceBounds.left + surfaceBounds.width / 2;
-    const sampleDistance = 64;
-    for (
-      let y = surfaceBounds.top + 1;
-      y < surfaceBounds.bottom;
-      y += sampleDistance
-    ) {
-      for (const element of ownerDocument.elementsFromPoint(x, y)) {
-        const editorElement = element.closest<HTMLElement>(".cm-editor");
-        if (editorElement && surface.contains(editorElement)) {
-          editorElements.add(editorElement);
-          break;
-        }
-      }
+  // 屏外代码块没有 CodeMirror DOM，直接检查少量已挂载视图，避免逐段命中测试扫描整份文档。
+  const editors = surface.querySelectorAll<HTMLElement>(".cm-editor");
+  if (!editors.length) return;
+  const bounds = surface.getBoundingClientRect();
+  const focused = surface.ownerDocument.activeElement;
+  for (const element of editors) {
+    if (!element.contains(focused)) {
+      const rect = element.getBoundingClientRect();
+      if (
+        rect.bottom <= bounds.top ||
+        rect.top >= bounds.bottom ||
+        rect.right <= bounds.left ||
+        rect.left >= bounds.right
+      )
+        continue;
     }
-  }
-
-  for (const editorElement of editorElements) {
-    CodeMirrorView.findFromDOM(editorElement)?.requestMeasure();
+    CodeMirrorView.findFromDOM(element)?.requestMeasure();
   }
 }
 
@@ -255,7 +239,7 @@ export class RichDocumentSurfaceRegistry {
     paneKey: RichPaneKey,
     measureImmediately: boolean,
   ): void {
-    surface.style.visibility = "visible";
+    surface.style.contentVisibility = "visible";
     // 承载层只负责切换富文档 DOM，保持不透明；透明度由内容滚动容器单独控制。
     surface.style.opacity = "1";
     surface.style.pointerEvents = "auto";
@@ -276,9 +260,13 @@ export class RichDocumentSurfaceRegistry {
 
   private hideSurface(surface: HTMLElement | null): void {
     if (!surface) return;
-    surface.style.visibility = "hidden";
+    const focused = surface.ownerDocument.activeElement;
+    if (focused instanceof HTMLElement && surface.contains(focused))
+      focused.blur();
+    // 只跳过后台子树的布局和焦点导航。切换可继承的 visibility / pointer-events
+    // 会让 Chromium 重新计算整篇文档每个后代的样式。
+    surface.style.contentVisibility = "hidden";
     surface.style.opacity = "0";
-    surface.style.pointerEvents = "none";
     // BlockNote 会按所有 .bn-editor 的屏幕距离选择拖放目标；后台表面必须移出视口，不能保留旧窗格坐标。
     surface.style.transform = PARKED_SURFACE_TRANSFORM;
     surface.setAttribute("aria-hidden", "true");
@@ -286,7 +274,7 @@ export class RichDocumentSurfaceRegistry {
   }
 
   private concealSurface(surface: HTMLElement): void {
-    surface.style.visibility = "visible";
+    surface.style.contentVisibility = "visible";
     surface.style.opacity = "0";
     surface.style.pointerEvents = "none";
     surface.setAttribute("aria-hidden", "true");
