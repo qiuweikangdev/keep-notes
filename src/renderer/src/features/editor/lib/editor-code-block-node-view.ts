@@ -22,7 +22,6 @@ import {
 } from "@codemirror/state";
 import {
   crosshairCursor,
-  drawSelection,
   dropCursor,
   EditorView as CodeMirrorView,
   highlightActiveLine,
@@ -54,6 +53,7 @@ import {
   getCodeBlockFoldRanges,
   isStaticImportStartLine,
 } from "./editor-code-folding";
+import { steadyCodeSelection } from "./editor-code-selection";
 
 interface CodeBlockNodeViewProps {
   editor?: {
@@ -874,7 +874,7 @@ class EditorCodeBlockNodeView {
       }),
       foldService.of(getCodeMirrorFallbackFoldRange),
       codeFolding(),
-      drawSelection({ cursorBlinkRate: 0 }),
+      steadyCodeSelection,
       dropCursor(),
       crosshairCursor(),
       highlightActiveLine(),

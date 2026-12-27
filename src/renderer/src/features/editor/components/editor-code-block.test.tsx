@@ -126,7 +126,23 @@ function getCodeMirrorView() {
   return view as EditorView;
 }
 
+function expectLocalSelectionStyles(view: EditorView) {
+  const rules = view.state
+    .facet(EditorView.styleModule)
+    .map((module) => module.getRules())
+    .join("\n");
+  // 后代通配选区会让外层正文的每次聚焦、失焦都触发整篇样式计算。
+  expect(rules).not.toMatch(/:focus\s+::selection/);
+  expect(rules).toContain(".cm-content :focus::selection");
+  expect(rules).toMatch(/\.cm-line\s*\{[^}]*caret-color:\s*transparent/);
+}
+
 describe("EditorCodeBlock", () => {
+  it("keeps selection styling local in a standalone code block", () => {
+    renderCodeBlock();
+    expectLocalSelectionStyles(getCodeMirrorView());
+  });
+
   it("counts line numbers from code text", () => {
     expect(getCodeBlockLineNumbers("one\ntwo\nthree")).toEqual([1, 2, 3]);
     expect(getCodeBlockLineNumbers("")).toEqual([1]);
@@ -264,6 +280,7 @@ describe("EditorCodeBlock", () => {
     const view = EditorView.findFromDOM(editorElement as HTMLElement);
     expect(view).not.toBe(null);
 
+    expectLocalSelectionStyles(view as EditorView);
     (view as EditorView).focus();
     (view as EditorView).contentDOM.dispatchEvent(
       new KeyboardEvent("keydown", {

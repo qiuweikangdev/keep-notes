@@ -37,7 +37,6 @@ import {
 } from "@codemirror/state";
 import {
   crosshairCursor,
-  drawSelection,
   dropCursor,
   EditorView,
   highlightActiveLine,
@@ -63,6 +62,7 @@ import {
   loadCodeBlockLanguageExtension,
 } from "../lib/editor-code-block-language-support";
 import { getCodeBlockFoldRanges } from "../lib/editor-code-folding";
+import { blinkingCodeSelection } from "../lib/editor-code-selection";
 export type {
   CodeBlockFoldRange,
   CodeBlockVisibleLine,
@@ -753,7 +753,7 @@ export function EditorCodeBlock({
           foldService.of(getCodeMirrorFallbackFoldRange),
           codeFolding(),
           history(),
-          drawSelection(),
+          blinkingCodeSelection,
           dropCursor(),
           crosshairCursor(),
           highlightActiveLine(),
