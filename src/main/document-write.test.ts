@@ -44,7 +44,7 @@ describe("checked document writes", () => {
     expect([after.ino, after.mtimeMs]).toEqual([before.ino, before.mtimeMs]);
   });
 
-  it.each(["", "12", "中文🙂"])(
+  it.each(["", "12", "21", "中文🙂"])(
     "keeps both files when an edit to '%s' conflicts",
     async (value) => {
       const external = original.replace("1", "13");
