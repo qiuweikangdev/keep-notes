@@ -413,7 +413,8 @@ function GitWorkspacePanel({
   const selectedCommitDetail = selection?.detail;
   const beginDiffRequest = useGitDiffRequest(
     isOpen ? currentDir : "",
-    currentBranch,
+    // 文件状态可能先于分支列表返回。确认同一个分支时保留已经点击的比较请求。
+    currentBranch || gitStatus?.current || "",
     activeTab,
     selectedCommitHash,
   );

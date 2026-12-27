@@ -1224,6 +1224,39 @@ describe("GitPanel", () => {
     expect(screen.queryByText("changed.md")).not.toBeInTheDocument();
   });
 
+  it.each(["main", "another"])(
+    "validates an early comparison when branch metadata finishes with %s",
+    async (branch) => {
+      let resolveBranches!: () => void;
+      let resolveFile!: () => void;
+      electronMocks.getBranches.mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            resolveBranches = () =>
+              done({
+                code: CodeResult.Success,
+                data: [{ name: branch, current: true }],
+              });
+          }),
+      );
+      electronMocks.getFileHeadContent.mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            resolveFile = () =>
+              done({ code: CodeResult.Success, data: "index content" });
+          }),
+      );
+      render(<GitPanel isOpen onClose={vi.fn()} />);
+      fireEvent.click(await screen.findByText("changed.md"));
+      expect(electronMocks.getFileHeadContent).toHaveBeenCalledOnce();
+      await act(async () => resolveBranches());
+      await act(async () => resolveFile());
+      expect(diffStoreMock.openDiff).toHaveBeenCalledTimes(
+        branch === "main" ? 1 : 0,
+      );
+    },
+  );
+
   it("does not replace a newer Git comparison with a delayed file read", async () => {
     let resolve!: () => void;
     electronMocks.getFileHeadContent.mockImplementationOnce(
