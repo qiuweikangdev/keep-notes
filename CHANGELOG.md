@@ -1,3 +1,42 @@
+## [2.27.2](https://github.com/qiuweikangdev/keep-notes/compare/v2.27.1...v2.27.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* accept matching floating saves before reopening a linked note ([563dd65](https://github.com/qiuweikangdev/keep-notes/commit/563dd654a083e606be4177714cdce917bf922882))
+* coordinate linked editor saves and retain conflict copies ([ff1849b](https://github.com/qiuweikangdev/keep-notes/commit/ff1849b68eb99ea558d6a0c33a70176b414a7d13))
+* focus new and restored editor bodies without stealing focus ([925390b](https://github.com/qiuweikangdev/keep-notes/commit/925390b19bbdfc3206b1a8a50a79c66230cf9792))
+* guard floating editor input until its initial document is ready ([8627a77](https://github.com/qiuweikangdev/keep-notes/commit/8627a77212defd54efae501f01d04a6887313607))
+* guard note saves against external edits and missing files ([c7969c2](https://github.com/qiuweikangdev/keep-notes/commit/c7969c251030622a5b1d6e8db6b1ab640408e4c2))
+* keep nested list structure and inherit table column alignment ([5f2e09d](https://github.com/qiuweikangdev/keep-notes/commit/5f2e09dcf10dbe21298e0b20537dc7d9aad53322))
+* keep pending file comparisons when the same branch resolves ([6f20bef](https://github.com/qiuweikangdev/keep-notes/commit/6f20befbd29ddb9bde64c5bf40cea56e5c22e1ae))
+* preserve competing edits within a number or grapheme ([2ea77d6](https://github.com/qiuweikangdev/keep-notes/commit/2ea77d6763be8fa6a9b2e5a68f3922e8098048ca))
+* preserve concurrent floating saves from independent windows ([1679f14](https://github.com/qiuweikangdev/keep-notes/commit/1679f14891ed80fa0c671010940da78778e8fd22))
+* preserve conflicting edits at shared document boundaries ([53dbade](https://github.com/qiuweikangdev/keep-notes/commit/53dbade2caa9d84cb714627685e031e955fab959))
+* preserve full PNG exports and wait for offscreen frames ([12745bc](https://github.com/qiuweikangdev/keep-notes/commit/12745bce6305ac3542dea3e8e70bfd137b6b0860))
+* preserve Markdown source lines and front matter on local edits ([04f1d86](https://github.com/qiuweikangdev/keep-notes/commit/04f1d8649e62f33782a5317f83221d24c065dc4d))
+* preserve scrollable table layouts across split editor panes ([42fc3cf](https://github.com/qiuweikangdev/keep-notes/commit/42fc3cfd5724e21a6d0bf47d2611337a36fa4ca4))
+* restart body click tracking after focusing a code block ([cb11f94](https://github.com/qiuweikangdev/keep-notes/commit/cb11f94bb4e3da792bbd8edb730aedd8958affe5))
+* retain unsaved floating conflicts when the owner window is gone ([98766e1](https://github.com/qiuweikangdev/keep-notes/commit/98766e1c2bc1483eb67a1a70d4ecbd8870c17ddd))
+* round-trip table images and escape literal rich text ([610f17f](https://github.com/qiuweikangdev/keep-notes/commit/610f17f503ac84b33b145b83365d9d76e97f41b4))
+* serialize saves through symlinks and hard links to one note ([26a9445](https://github.com/qiuweikangdev/keep-notes/commit/26a944561f12e6b2c541ef5e4e6f58ebd4104af0))
+* sync code edits arriving after window blur without moving focus ([157d591](https://github.com/qiuweikangdev/keep-notes/commit/157d591c415e9c37026c50f7630dc7d08c935a07))
+
+
+### Performance Improvements
+
+* avoid redundant document scans when switching editor panes ([8cb604c](https://github.com/qiuweikangdev/keep-notes/commit/8cb604c148a812e887a610ba140153eb798953f4))
+* defer offscreen code views and release closed note surfaces ([8793c2e](https://github.com/qiuweikangdev/keep-notes/commit/8793c2e34abc81d3841d78b95f89cd4801dcba71))
+* limit style recalculation when focusing large documents ([fd68d6f](https://github.com/qiuweikangdev/keep-notes/commit/fd68d6fc805950ae41607314e1099957fb8a69f7))
+* show file differences as soon as the local viewer is ready ([8d24bce](https://github.com/qiuweikangdev/keep-notes/commit/8d24bce29c9ff2d7ea01071517af29196487d8cc))
+* split window entry points and load diff and Git views on demand ([65e8772](https://github.com/qiuweikangdev/keep-notes/commit/65e87721ff667ce0939215874405be5bc0abbe00))
+
+
+## Commit Summary
+
+- Compared with: v2.27.1
+- Total commits: 25
+
 ## [2.27.1](https://github.com/qiuweikangdev/keep-notes/compare/v2.27.0...v2.27.1) (2026-12-13)
 
 
