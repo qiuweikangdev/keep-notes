@@ -1,5 +1,6 @@
 import { diffArrays, diffChars, type Change } from "diff";
 import MarkdownIt from "markdown-it";
+import { encodeMarkdownText } from "./markdown-literal-text";
 import {
   getMarkdownFenceState,
   patchMarkdownLines,
@@ -1675,7 +1676,7 @@ function lineContainsMarkupForParser(
   allowTableBreaks = false,
 ): boolean {
   for (let offset = 0; offset < source.length; ) {
-    if (source[offset] === "`") {
+    if (source[offset] === "`" && source[offset - 1] !== "\\") {
       let runLength = 1;
       while (source[offset + runLength] === "`") runLength += 1;
       if (inlineCodeFenceLength.current === 0) {
@@ -1687,6 +1688,13 @@ function lineContainsMarkupForParser(
       continue;
     }
 
+    if (
+      inlineCodeFenceLength.current === 0 &&
+      source[offset] === "&" &&
+      /^&#(?:32|33|38|58|60);/u.test(source.slice(offset, offset + 5))
+    ) {
+      protectInline(offset);
+    }
     if (
       inlineCodeFenceLength.current === 0 &&
       source[offset] === "<" &&
@@ -1711,6 +1719,7 @@ function lineContainsMarkupForParser(
 }
 
 interface ProtectedMarkup {
+  literalReplacements: ReadonlyMap<string, string>;
   continuationMarker: string;
   markdown: string;
   replacements: ReadonlyMap<string, string>;
@@ -1780,11 +1789,17 @@ function protectMarkupForParser(markdown: string): ProtectedMarkup {
   }
 
   if (!protectedLines.includes(true) && !inlineOffsets.size) {
-    return { continuationMarker: "", markdown, replacements: new Map() };
+    return {
+      continuationMarker: "",
+      markdown,
+      replacements: new Map(),
+      literalReplacements: new Map(),
+    };
   }
 
   // 临时私有字符让 BlockNote 无法把 JSX/HTML 解释成标签；解析后按字符映射无损还原。
   const sourceCharacters = new Set(Array.from(markdown));
+  const literalReplacements = new Map<string, string>();
   const encodedCharacters = new Map<string, string>();
   const replacements = new Map<string, string>();
   let nextPrivateCodePoint = 0xf0000;
@@ -1811,8 +1826,20 @@ function protectMarkupForParser(markdown: string): ProtectedMarkup {
     .map((line, index) => {
       const offsets = inlineOffsets.get(line);
       if (offsets) {
-        const text = line.text.replace(/</gu, (value, offset: number) =>
-          offsets.has(offset) ? encodeCharacter(value) : value,
+        const text = line.text.replace(
+          /<|&#(?:32|33|38|58|60);/gu,
+          (value, offset: number) => {
+            if (!offsets.has(offset)) return value;
+            if (value === "<") return encodeCharacter(value);
+            // HTML 和 Markdown 两条解析路径处理实体的顺序不同。先保护，等链接和换行识别结束再解码。
+            const marker = encodeCharacter(value);
+            replacements.delete(marker);
+            literalReplacements.set(
+              marker,
+              String.fromCharCode(Number(value.slice(2, -1))),
+            );
+            return marker;
+          },
         );
         return text + line.ending;
       }
@@ -1825,7 +1852,12 @@ function protectMarkupForParser(markdown: string): ProtectedMarkup {
     })
     .join("");
 
-  return { continuationMarker, markdown: protectedMarkdown, replacements };
+  return {
+    continuationMarker,
+    markdown: protectedMarkdown,
+    replacements,
+    literalReplacements,
+  };
 }
 
 function restoreProtectedMarkup<T>(
@@ -3640,7 +3672,8 @@ async function parseMarkdownWithStructuredLists<TBlock>(
     !parser.tryParseHTMLToBlocks ||
     (!/^\s*(?:[-+*]|\d+[.)])(?:[ \t]|$)/mu.test(markdown) &&
       !/^(?: {4}| {0,3}\t)/mu.test(markdown) &&
-      !/(?:\\| {2,})\n/u.test(markdown))
+      !/(?:\\| {2,})\n/u.test(markdown) &&
+      !(markdown.includes("![") && markdown.includes("|")))
   ) {
     return parser.tryParseMarkdownToBlocks(markdown);
   }
@@ -3770,6 +3803,52 @@ async function parseMarkdownWithStructuredLists<TBlock>(
   };
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index];
+    if (token.type === "table_open" && token.level === 0 && token.map) {
+      let end = index + 1;
+      while (end < tokens.length && tokens[end].level !== 0) end++;
+      const table = tokens.slice(index, end + 1);
+      if (
+        !table.some((entry) =>
+          entry.children?.some((part) => part.type === "image"),
+        )
+      )
+        continue;
+      const [from, to] = token.map;
+      const preceding = lines.slice(cursor, from).join("\n");
+      if (preceding.trim())
+        output.push(...(await parser.tryParseMarkdownToBlocks(preceding)));
+
+      // 普通单元格允许显式换行。只开放经过转义的 br，行内代码及其他标签继续显示原文。
+      for (const entry of table) {
+        for (const part of entry.children ?? []) {
+          if (part.type !== "text" || !/<br\s*\/?>/iu.test(part.content))
+            continue;
+          part.type = "html_inline";
+          part.content = listMarkdownParser.utils
+            .escapeHtml(part.content)
+            .replace(/&lt;br\s*\/?&gt;/giu, "<br>");
+        }
+      }
+      // 块级图片不能放进单元格。仅转换语法树已确认的图片，行内代码里的图片示例保持原样。
+      const template = document.createElement("template");
+      template.innerHTML = listMarkdownParser.renderer.render(
+        table,
+        listMarkdownParser.options,
+        {},
+      );
+      for (const image of template.content.querySelectorAll("img")) {
+        const inline = document.createElement("span");
+        inline.dataset.inlineContentType = "inlineImage";
+        inline.dataset.url = image.getAttribute("src") ?? "";
+        inline.dataset.alt = image.alt;
+        inline.dataset.title = image.title;
+        image.replaceWith(inline);
+      }
+      output.push(...(await parseHTML(template.innerHTML)));
+      cursor = to;
+      index = end;
+      continue;
+    }
     if (token.level === 0 && token.type === "code_block" && token.map) {
       const [from, to] = token.map;
       const preceding = lines.slice(cursor, from).join("\n");
@@ -4016,15 +4095,19 @@ async function parseMarkdownBody<TBlock>(
   const normalizedBlocks = restoreStandaloneHardBreakParagraphs(
     restoreQuoteListChildren(restoredBlocks, normalized.descriptors),
   );
-  return protectLiteralBackticks(
-    promoteMarkdownImageBlocks(normalizedBlocks),
-    false,
-  ) as TBlock[];
+  const promoted = promoteMarkdownImageBlocks(normalizedBlocks);
+  const decoded = protectedMarkup.literalReplacements.size
+    ? restoreProtectedMarkup(
+        promoted,
+        protectedMarkup.continuationMarker,
+        protectedMarkup.literalReplacements,
+      )
+    : promoted;
+  return markLiteralBackticks(decoded) as TBlock[];
 }
 
-function protectLiteralBackticks(value: unknown, exporting: boolean): unknown {
-  if (Array.isArray(value))
-    return value.map((item) => protectLiteralBackticks(item, exporting));
+function markLiteralBackticks(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(markLiteralBackticks);
   if (!isRecord(value)) return value;
   if (value.type === "codeBlock") return value;
   if (
@@ -4035,19 +4118,12 @@ function protectLiteralBackticks(value: unknown, exporting: boolean): unknown {
     !value.styles.code
   ) {
     // Markdown 解析已区分代码和字面文本；为字面反引号保存内部标记，并在导出时恢复转义。
-    return exporting
-      ? {
-          ...value,
-          text: value.styles.literalBacktick
-            ? value.text.replaceAll("`", "\\`")
-            : value.text,
-        }
-      : { ...value, styles: { ...value.styles, literalBacktick: true } };
+    return { ...value, styles: { ...value.styles, literalBacktick: true } };
   }
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [
       key,
-      protectLiteralBackticks(item, exporting),
+      markLiteralBackticks(item),
     ]),
   );
 }
@@ -4148,7 +4224,7 @@ export async function serializeMarkdown<TBlock>(
   const serializableBlocks = prepareMarkdownBlocks(blocks);
   const markdown = await serializeQuoteListBlocks(
     serializer,
-    protectLiteralBackticks(serializableBlocks, true) as TBlock[],
+    serializableBlocks.map(encodeMarkdownText),
   );
   return normalizeSerializedCodeBlockContent(
     normalizeSerializedTableHardBreaks(normalizeMarkupHardBreaks(markdown)),

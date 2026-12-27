@@ -21,7 +21,7 @@ import {
   type RichPreviewAnchor,
 } from "@/features/editor/lib/rich-preview-anchor";
 import type { RichPaneKey } from "@/features/editor/lib/rich-pane-view-state";
-import type { RichPreviewCache } from "@/features/editor/lib/rich-preview-cache";
+import type { RichPreviewCache as PreviewCache } from "@/features/editor/lib/rich-preview-cache";
 import {
   createEditorCodeLineTarget,
   readEditorCodeViewportAnchor,
@@ -31,6 +31,11 @@ import {
   resolveEditorViewportTargetOffset,
   scheduleStableEditorBlockScroll,
 } from "@/features/editor/lib/editor-viewport";
+
+type RichPreviewCache = Pick<
+  PreviewCache,
+  "subscribeBlock" | "getBlockSnapshot" | "subscribe" | "getSnapshot"
+>;
 
 interface VirtualRichPreviewProps {
   paneKey: RichPaneKey;

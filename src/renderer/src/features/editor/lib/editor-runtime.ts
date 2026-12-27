@@ -1,4 +1,4 @@
-import type { Block } from "@blocknote/core";
+import type { RichBlock as Block } from "./editor-types";
 
 import { notifyGitStatusChange } from "@/features/git/lib/git-status-change";
 import { isGitWorkspaceFile } from "./editor-git-actions";

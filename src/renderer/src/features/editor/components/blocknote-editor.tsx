@@ -1777,10 +1777,16 @@ export interface RichEditorBinding {
   path: string;
 }
 
+type EditorPreviewCache = RichPreviewCache<
+  typeof editorSchema.blockSchema,
+  typeof editorSchema.inlineContentSchema,
+  typeof editorSchema.styleSchema
+>;
+
 export interface RichBlockNoteRuntime extends RichDocumentRuntime {
   editor: CoreBlockNoteEditor;
   markUserIntent: () => void;
-  previewCache: RichPreviewCache;
+  previewCache: EditorPreviewCache;
   focusAt: (anchor: RichPreviewAnchor | null) => void;
   readViewState: () => Pick<
     RichPaneViewState,
@@ -3307,7 +3313,7 @@ function MountedBlockNoteEditor({
   const editorRef = useRef<CoreBlockNoteEditor | null>(null);
   const runtimeRegistrationCleanupRef = useRef<(() => void) | null>(null);
   const runtimeRef = useRef<RichBlockNoteRuntime | null>(null);
-  const previewCacheRef = useRef<RichPreviewCache | null>(null);
+  const previewCacheRef = useRef<EditorPreviewCache | null>(null);
   const previewTransactionCleanupRef = useRef<(() => void) | null>(null);
 
   blockDragAutoScrollerRef.current ??= createRichEditorBlockDragAutoScroller(

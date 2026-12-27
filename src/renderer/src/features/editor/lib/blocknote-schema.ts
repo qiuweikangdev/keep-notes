@@ -2,6 +2,7 @@ import {
   BlockNoteSchema,
   createBlockSpec,
   createExtension,
+  defaultInlineContentSpecs,
   createStyleSpecFromTipTapMark,
   defaultBlockSpecs,
   defaultStyleSpecs,
@@ -39,6 +40,7 @@ import {
   createEditorCodeBlockNodeView,
 } from "./editor-code-block-node-view";
 import { CODE_BLOCK_LANGUAGE_OPTIONS } from "./editor-code-block-languages";
+import { inlineImageSpec } from "./inline-image";
 import { collectTransactionChangedRanges } from "./editor-transaction-ranges";
 
 export const editorCodeBlockSupportedLanguages: NonNullable<
@@ -3221,5 +3223,9 @@ export const editorStyleSpecs = {
 
 export const editorSchema = BlockNoteSchema.create({
   blockSpecs: editorBlockSpecs,
+  inlineContentSpecs: {
+    ...defaultInlineContentSpecs,
+    inlineImage: inlineImageSpec,
+  },
   styleSpecs: editorStyleSpecs,
 });
