@@ -3,12 +3,16 @@ productName: Keep Notes
 directories:
   buildResources: build
 files:
-  - '!**/.vscode/*'
-  - '!src/*'
-  - '!electron.vite.config.{js,ts,mjs,cjs}'
-  - '!{oxlint.config.ts,oxfmt.config.ts,.oxlintrc.json,.oxfmtrc.json,dev-app-update.yml,CHANGELOG.md,README.md}'
-  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
-  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+  - 'out/{main,preload,renderer}/**'
+  - 'resources/**'
+  - 'LICENSE'
+  - '!**/*.map'
+  # electron-builder 仍会收集生产依赖。以下仅用于渲染进程，已由 Vite 打包并汇总许可。
+  - '!node_modules/{react,react-dom,react-icons,lucide-react,react-resizable-panels,react-number-format}{,/**}'
+  - '!node_modules/{@blocknote,@mantine,@tiptap,@codemirror,@lezer,@pierre,@shikijs,@emoji-mart}{,/**}'
+  - '!node_modules/{@radix-ui,@floating-ui,@tanstack,@dnd-kit,radix-ui,tailwind-merge,zustand}{,/**}'
+  - '!node_modules/{prosemirror-*,shiki,emoji-mart,yjs,y-prosemirror,y-protocols,lib0,lodash-es,pinyin-pro}{,/**}'
+afterPack: ./scripts/verify-app-package.mjs
 asarUnpack:
   - resources/**
 fileAssociations:
