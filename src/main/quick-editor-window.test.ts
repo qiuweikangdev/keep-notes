@@ -15,6 +15,7 @@ import {
   flushQuickEditorContent,
   returnToMainWindowFromQuickEditor,
   saveQuickEditorContent,
+  saveEditorDocument,
   setQuickEditorCollapsed,
   showQuickEditorWindow,
   syncQuickEditorContent,
@@ -120,6 +121,8 @@ const electronMocks = vi.hoisted(() => {
 
 vi.mock("./window", () => windowMocks);
 vi.mock("./file", () => fileMocks);
+const copy = vi.hoisted(() => vi.fn(async () => "/notes/conflict.md"));
+vi.mock("./document-write", () => ({ keepConflictCopy: copy }));
 
 vi.mock("electron", () => ({
   app: {
@@ -540,6 +543,135 @@ describe("quick editor floating window", () => {
     );
   });
 
+  it.each([true, false])(
+    "merges concurrently edited regions before saving (owner first=%s)",
+    async (ownerFirst) => {
+      const source = {
+        groupId: "g",
+        tabId: "t",
+        filePath: "/notes/concurrent.md",
+      };
+      const owner = windowMocks.mainWindow as unknown as Electron.BrowserWindow;
+      const base = "# Title\n\n| Item | 1 |";
+      const a = base.replace("Title", "Title-main");
+      const b = base.replace("1", "12");
+      const both = a.replace("1", "12");
+      const win = createQuickEditorWindow({ content: base, source }, owner);
+      const main = () =>
+        syncQuickEditorContent(
+          { content: a, source, baseContent: base },
+          owner,
+        );
+      const floating = () =>
+        syncQuickEditorContent({ content: b, source, baseContent: base }, win);
+      if (ownerFirst) {
+        main();
+        floating();
+      } else {
+        floating();
+        main();
+      }
+      await saveEditorDocument(owner, source.filePath, a, base);
+      expect(fileMocks.writeFileContent).toHaveBeenLastCalledWith(
+        source.filePath,
+        both,
+        expect.any(String),
+      );
+      expect(win.webContents.send).toHaveBeenCalledWith(
+        IPC_CHANNELS.QUICK_EDITOR.CONTENT_UPDATED,
+        expect.objectContaining({ content: both, baseContent: b }),
+      );
+      expect(owner.webContents.send).toHaveBeenCalledWith(
+        IPC_CHANNELS.QUICK_EDITOR.CONTENT_UPDATED,
+        expect.objectContaining({ content: both, baseContent: a }),
+      );
+      expect(copy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([true, false])(
+    "saves a collision copy before resolving either sender (owner first=%s)",
+    async (ownerFirst) => {
+      const source = {
+        groupId: "g",
+        tabId: "t",
+        filePath: "/notes/overlap.md",
+      };
+      const owner = windowMocks.mainWindow as unknown as Electron.BrowserWindow;
+      const win = createQuickEditorWindow({ content: "1", source }, owner);
+      const send = (sender: Electron.BrowserWindow, content: string) =>
+        syncQuickEditorContent({ content, source, baseContent: "1" }, sender);
+      send(ownerFirst ? owner : win, "12");
+      send(ownerFirst ? win : owner, "13");
+      await saveEditorDocument(owner, source.filePath, "12", "1");
+      expect(copy).toHaveBeenCalledWith(source.filePath, "13");
+      expect(fileMocks.writeFileContent).toHaveBeenLastCalledWith(
+        source.filePath,
+        "12",
+        expect.any(String),
+      );
+      expect(owner.webContents.send).toHaveBeenCalledWith(
+        IPC_CHANNELS.QUICK_EDITOR.CONTENT_UPDATED,
+        expect.objectContaining({
+          recovery: true,
+          content: "13",
+          conflictPath: "/notes/conflict.md",
+        }),
+      );
+      expect((ownerFirst ? win : owner).webContents.send).toHaveBeenCalledWith(
+        IPC_CHANNELS.QUICK_EDITOR.CONTENT_UPDATED,
+        expect.objectContaining({ content: "12", baseContent: "13" }),
+      );
+    },
+  );
+
+  it("does not write a clean, detached floating editor on close", async () => {
+    const source = { groupId: "g", tabId: "t", filePath: "/notes/clean.md" };
+    const win = createQuickEditorWindow({ source, content: "old" });
+    detachQuickEditorSource(source);
+    vi.mocked(win.webContents.executeJavaScript).mockResolvedValue(null);
+    win.close();
+    await vi.waitFor(() => expect(win.destroy).toHaveBeenCalledOnce());
+    expect(fileMocks.writeFileContent).not.toHaveBeenCalled();
+  });
+
+  it.each([null, "/notes/old.md"])(
+    "follows Save As from %s even when the content is identical",
+    async (oldPath) => {
+      const previousSource = { groupId: "g", tabId: "t", filePath: oldPath };
+      const source = { ...previousSource, filePath: "/notes/now.md" };
+      const owner = windowMocks.mainWindow as unknown as Electron.BrowserWindow;
+      const win = createQuickEditorWindow(
+        { source: previousSource, content: "same" },
+        owner,
+      );
+      syncQuickEditorContent(
+        {
+          previousSource,
+          source,
+          content: "same",
+          baseContent: "same",
+          diskContent: "same",
+        },
+        owner,
+      );
+      expect(win.webContents.send).toHaveBeenCalledWith(
+        IPC_CHANNELS.QUICK_EDITOR.SOURCE_UPDATED,
+        source,
+      );
+      syncQuickEditorContent(
+        { source: previousSource, baseContent: "same", content: "changed" },
+        win,
+      );
+      await flushQuickEditorContent(source);
+      expect(fileMocks.writeFileContent).toHaveBeenCalledExactlyOnceWith(
+        source.filePath,
+        "changed",
+        "same",
+      );
+    },
+  );
+
   it("writes associated floating-editor updates to the real source file", async () => {
     const source = {
       groupId: "group-1",
@@ -557,6 +689,7 @@ describe("quick editor floating window", () => {
       expect(fileMocks.writeFileContent).toHaveBeenCalledWith(
         "/notes/readme.md",
         "# Updated in floating editor",
+        "# Initial",
       );
     });
   });
@@ -613,6 +746,7 @@ describe("quick editor floating window", () => {
       expect(fileMocks.writeFileContent).toHaveBeenCalledWith(
         "/notes/readme.md",
         "# Updated after closing the tab",
+        "# Initial",
       );
     });
   });
@@ -794,6 +928,7 @@ describe("quick editor floating window", () => {
     expect(fileMocks.writeFileContent).toHaveBeenCalledWith(
       "/notes/new/a.md",
       "latest",
+      "original",
     );
     expect(win.webContents.send).toHaveBeenCalledWith(
       IPC_CHANNELS.QUICK_EDITOR.SOURCE_UPDATED,
@@ -839,6 +974,7 @@ describe("quick editor floating window", () => {
       expect(fileMocks.writeFileContent).toHaveBeenCalledWith(
         success ? "/notes/new.md" : "/notes/old.md",
         "during rename",
+        "original",
       );
     },
   );
@@ -876,10 +1012,40 @@ describe("quick editor floating window", () => {
     expect(fileMocks.writeFileContent).toHaveBeenLastCalledWith(
       source.filePath,
       "latest unsaved",
+      "original",
     );
     expect(win.webContents.send).toHaveBeenLastCalledWith(
       IPC_CHANNELS.QUICK_EDITOR.SAVE_STATE,
       { filePath: source.filePath, error: null },
+    );
+  });
+
+  it("allows a failed linked snapshot to be saved to a new file without retrying the missing path", async () => {
+    const source = { groupId: "g", tabId: "t", filePath: "/notes/moved.md" };
+    const win = createQuickEditorWindow({ content: "old", source });
+    fileMocks.writeFileContent.mockRejectedValueOnce(new Error("missing"));
+    syncQuickEditorContent(
+      { source, content: "kept", baseContent: "old" },
+      win,
+    );
+    await expect(flushQuickEditorContent(source)).rejects.toThrow("missing");
+    fileMocks.saveAsDialog.mockResolvedValueOnce({
+      code: 1,
+      data: { filePath: "/notes/recovered.md" },
+    });
+    const result = await saveQuickEditorContent("kept", win);
+    expect(result.data?.source.filePath).toBe("/notes/recovered.md");
+    await flushQuickEditorContent(source);
+    expect(fileMocks.writeFileContent).toHaveBeenCalledOnce();
+    syncQuickEditorContent(
+      { source, content: "kept!", baseContent: "kept" },
+      win,
+    );
+    await flushQuickEditorContent(result.data?.source);
+    expect(fileMocks.writeFileContent).toHaveBeenLastCalledWith(
+      "/notes/recovered.md",
+      "kept!",
+      "kept",
     );
   });
 
@@ -907,6 +1073,7 @@ describe("quick editor floating window", () => {
     expect(fileMocks.writeFileContent).toHaveBeenLastCalledWith(
       source.filePath,
       "latest snapshot",
+      "original",
     );
   });
 

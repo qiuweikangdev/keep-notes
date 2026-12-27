@@ -232,6 +232,10 @@ export function useEditorTabActions({
     if (!currentTab) return;
     window.electronAPI.createQuickEditorWindow({
       content: currentTab.content,
+      ...(currentTab.diskContent !== undefined &&
+      currentTab.diskContent !== currentTab.content
+        ? { diskContent: currentTab.diskContent }
+        : {}),
       source: {
         groupId,
         tabId: currentTab.id,

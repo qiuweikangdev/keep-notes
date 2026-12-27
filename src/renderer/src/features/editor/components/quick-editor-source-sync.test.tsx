@@ -177,7 +177,11 @@ it("shows a failed live snapshot instead of the previous document and keeps the 
   expect(sync).not.toHaveBeenCalled();
   gate.rejectSerialization = false;
   fireEvent.change(input, { target: { value: "LOCAL" } });
-  expect(sync).toHaveBeenLastCalledWith({ content: "LOCAL", source: linked });
+  expect(sync).toHaveBeenLastCalledWith({
+    baseContent: "# REMOTE\n",
+    content: "LOCAL",
+    source: linked,
+  });
 });
 
 it("exposes the incoming snapshot while parsing and ignores a stale failure after typing in rich text", async () => {
@@ -208,7 +212,11 @@ it("keeps source edits visible after a failed mode switch and retries the latest
   );
   expect(input).toHaveValue("BROKEN");
   fireEvent.change(input, { target: { value: "REPAIRED" } });
-  expect(sync).toHaveBeenLastCalledWith({ content: "REPAIRED", source });
+  expect(sync).toHaveBeenLastCalledWith({
+    baseContent: "BROKEN",
+    content: "REPAIRED",
+    source,
+  });
   fireEvent.click(screen.getByRole("button", { name: "重试富文本" }));
   await waitFor(() => expect(input).not.toBeInTheDocument());
   expect(screen.getByText("REPAIRED")).toBeVisible();
@@ -240,7 +248,11 @@ it("retains newer source input while an older remote update is parsing", async (
   });
   act(() => receive({ content: "REMOTE", source }));
   fireEvent.change(input, { target: { value: "LOCAL NEWER" } });
-  expect(sync).toHaveBeenLastCalledWith({ content: "LOCAL NEWER", source });
+  expect(sync).toHaveBeenLastCalledWith({
+    baseContent: "REMOTE",
+    content: "LOCAL NEWER",
+    source,
+  });
   await act(async () => {
     release();
   });
@@ -285,12 +297,17 @@ it("keeps hidden link targets unchanged on rich replacement and undo in a floati
     await waitFor(() =>
       expect(sync).toHaveBeenLastCalledWith({
         source,
+        baseContent: original,
         content: "[说明](./demo.md)\n\n可见 book",
       }),
     );
     fireEvent.keyDown(find, { key: "z", metaKey: true });
     await waitFor(() =>
-      expect(sync).toHaveBeenLastCalledWith({ source, content: original }),
+      expect(sync).toHaveBeenLastCalledWith({
+        source,
+        content: original,
+        baseContent: "[说明](./demo.md)\n\n可见 book",
+      }),
     );
   } finally {
     Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
@@ -362,6 +379,15 @@ it.each(["switch to rich", "collapse and expand"])(
   },
 );
 
+it("ignores a stale broadcast and accepts the merged reply to the actual local base", async () => {
+  const { input, source, receive } = await renderSource();
+  fireEvent.change(input, { target: { value: "LOCAL" } });
+  act(() => receive({ source, content: "REMOTE", baseContent: "INITIAL" }));
+  expect(input).toHaveValue("LOCAL");
+  act(() => receive({ source, content: "MERGED", baseContent: "LOCAL" }));
+  await waitFor(() => expect(input).toHaveValue("MERGED"));
+});
+
 it("finds and replaces the current source content", async () => {
   const { input, sync, source } = await renderSource();
   fireEvent.change(input, { target: { value: "Alpha Beta Alpha" } });
@@ -383,6 +409,7 @@ it("finds and replaces the current source content", async () => {
   fireEvent.click(screen.getByRole("button", { name: "替换全部匹配" }));
   await waitFor(() => expect(input).toHaveValue("Gamma Beta Gamma"));
   expect(sync).toHaveBeenLastCalledWith({
+    baseContent: "Alpha Beta Alpha",
     content: "Gamma Beta Gamma",
     source,
   });

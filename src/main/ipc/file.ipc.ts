@@ -4,7 +4,6 @@ import { CodeResult, type ExternalOpenAppId } from "../../shared/types";
 import { getBrowserWindow } from "../utils";
 import {
   readFileContent,
-  writeFileContent,
   loadImageAsDataUrl,
   saveImageAttachment,
   saveAsDialog,
@@ -20,6 +19,7 @@ import {
   confirmCloseUntitledDialog,
 } from "../file";
 import type { SaveImageAttachmentInput } from "../../shared/types";
+import { saveEditorDocument } from "../quick-editor-window";
 import { openPathInNewWindow } from "../window";
 import {
   FileContentWatchRegistry,
@@ -49,10 +49,15 @@ export function registerFileIpc(): void {
 
   ipcMain.handle(
     IPC_CHANNELS.FILE.WRITE,
-    async (_, filePath: string, content: string, baseContent?: string) => {
+    async (event, filePath: string, content: string, baseContent?: string) => {
       if (baseContent !== undefined && typeof baseContent !== "string")
         throw new Error("无效的文件版本");
-      return writeFileContent(filePath, content, baseContent);
+      return saveEditorDocument(
+        getBrowserWindow(event),
+        filePath,
+        content,
+        baseContent,
+      );
     },
   );
 

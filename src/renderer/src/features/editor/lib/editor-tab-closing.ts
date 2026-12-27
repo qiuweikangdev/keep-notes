@@ -1,5 +1,5 @@
 import { useEditorStore, type EditorTab } from "@/store/editor.store";
-import { CodeResult } from "@/types";
+import { saveEditorAs } from "./save-editor-as";
 import { editorSaveCoordinator, flushEditorChange } from "./editor-runtime";
 
 const closeTasks = new Map<string, Promise<boolean>>();
@@ -46,16 +46,14 @@ async function performCloseEditorTab(
       await flushEditorChange(groupId, tabId);
       const snapshot = getTab(groupId, tabId);
       if (!snapshot || !matchesTarget(snapshot)) return !snapshot;
-      const result = snapshot.temporaryTitle
-        ? await window.electronAPI.saveAs(
-            snapshot.content,
-            snapshot.temporaryTitle,
-          )
-        : await window.electronAPI.saveAs(snapshot.content);
-      if (result.code !== CodeResult.Success || !result.data) return false;
+      const savedPath = await saveEditorAs(
+        snapshot.content,
+        snapshot.temporaryTitle,
+      );
+      if (!savedPath) return false;
       const saved = getTab(groupId, tabId);
       if (!saved || !matchesTarget(saved)) return !saved;
-      path = result.data.filePath;
+      path = savedPath;
       savedContent = snapshot.content;
       useEditorStore
         .getState()

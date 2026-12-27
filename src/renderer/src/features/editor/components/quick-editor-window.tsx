@@ -61,7 +61,6 @@ import {
   type FindTextOptions,
 } from "../lib/find-in-file";
 import {
-  markdownEquals,
   parseMarkdown,
   preserveMarkdownSource,
   resolveEditorImageUrl,
@@ -131,6 +130,10 @@ interface QuickEditorBlock {
 
 interface QuickEditorBridgeWindow extends Window {
   __getQuickEditorContent?: () => Promise<string>;
+  __getQuickEditorPendingChange?: () => Promise<{
+    content: string;
+    baseContent?: string;
+  } | null>;
   __getNextDirtyEditor?: () => Promise<CloseSaveSnapshot | null>;
   __onCloseSaveSuccess?: (
     groupId: string,
@@ -224,6 +227,7 @@ export function resolveQuickEditorMarkdown(
   serialized: string,
 ): string {
   if (source === null || baseline === null) return serialized;
+  if (serialized === baseline) return source;
   return preserveMarkdownSource(source, baseline, serialized);
 }
 
@@ -278,6 +282,8 @@ export function QuickEditorWindow() {
   const lastSyncedContentRef = useRef<string | null>(null);
   const serializedBaselineRef = useRef<string | null>(null);
   const syncRevisionRef = useRef(0);
+  const serializingRef = useRef<Promise<void> | null>(null);
+  const localChangeRef = useRef(false);
   const mountedRef = useRef(false);
   const isCurrentRevision = useCallback(
     (revision: number) =>
@@ -600,47 +606,78 @@ export function QuickEditorWindow() {
     if (editorMode === "source") return;
     // 未关联的草稿也可能在初次解析结束前收到用户输入。
     const revision = ++syncRevisionRef.current;
+    const sourceContent =
+      lastSyncedContentRef.current ?? pendingMarkdownRef.current;
     pendingMarkdownRef.current = null;
     const source = sourceRef.current;
-    const sourceContent = lastSyncedContentRef.current;
     const baseline = serializedBaselineRef.current;
     if (!source) return;
 
-    void serializeMarkdown(editor, editor.document).then((serialized) => {
-      if (!isCurrentRevision(revision)) {
-        return;
-      }
+    localChangeRef.current = true;
+    const writing = serializeMarkdown(editor, editor.document)
+      .then((serialized) => {
+        if (!isCurrentRevision(revision)) {
+          return;
+        }
 
-      // 与主编辑器保持一致：以加载时的序列化结果为基线，只把真实编辑映射回原始 Markdown。
-      const content = resolveQuickEditorMarkdown(
-        sourceContent,
-        baseline,
-        serialized,
-      );
-      serializedBaselineRef.current = serialized;
-      lastSyncedContentRef.current = content;
-      if (!source || sourceContent === null) return;
-      if (markdownEquals(content, sourceContent)) return;
-
-      window.electronAPI.syncQuickEditorContent({ content, source });
-    });
+        // 与主编辑器保持一致：以加载时的序列化结果为基线，只把真实编辑映射回原始 Markdown。
+        const content = resolveQuickEditorMarkdown(
+          sourceContent,
+          baseline,
+          serialized,
+        );
+        serializedBaselineRef.current = serialized;
+        lastSyncedContentRef.current = content;
+        localChangeRef.current = false;
+        if (sourceContent === null || content === sourceContent) return;
+        window.electronAPI.syncQuickEditorContent({
+          content,
+          source,
+          baseContent: sourceContent,
+        });
+      })
+      .catch(() => {
+        if (isCurrentRevision(revision))
+          setSaveError("无法读取当前正文，请重试。");
+      })
+      .finally(() => {
+        if (serializingRef.current === writing) serializingRef.current = null;
+      });
+    serializingRef.current = writing;
   }, [editor, editorMode, isCurrentRevision]);
 
   useEffect(
     () =>
       window.electronAPI.onQuickEditorSourceUpdated?.((source) => {
         // 路径变化只更新关联元数据，保留浮窗当前输入、选区和撤销历史。
+        if (source.filePath !== sourceRef.current?.filePath) {
+          setSaveError(null);
+          if (source.filePath)
+            showToast("浮窗已关联到 " + source.filePath.split(/[\\/]/).pop());
+        }
         sourceRef.current = source;
         setLinkedFilePath(source.filePath);
         setLinkedRepositoryRoot(source.repositoryRoot ?? null);
+        syncDirtyState(
+          hasUnsavedQuickEditorContent(
+            lastSyncedContentRef.current ?? "",
+            source,
+          ),
+        );
       }),
-    [],
+    [showToast, syncDirtyState],
   );
 
   const getCurrentEditorContent = useCallback(async () => {
     // 关闭窗口可能早于解析完成，此时持久化收到的原文，不能读空白占位或上一版正文。
     if (pendingMarkdownRef.current !== null) return pendingMarkdownRef.current;
     if (editorMode === "source") return sourceMarkdownRef.current;
+    if (
+      !localChangeRef.current &&
+      sourceRef.current &&
+      lastSyncedContentRef.current !== null
+    )
+      return lastSyncedContentRef.current;
 
     const serialized = await serializeMarkdown(editor, editor.document);
     return resolveQuickEditorMarkdown(
@@ -694,6 +731,7 @@ export function QuickEditorWindow() {
     async ({ content, source }: QuickEditorWindowContent, initial = false) => {
       const revision = ++syncRevisionRef.current;
       pendingMarkdownRef.current = content;
+      localChangeRef.current = false;
       replacementUndoStackRef.current.clear();
       sourceMarkdownRef.current = content;
       setSourceMarkdown(content);
@@ -732,7 +770,11 @@ export function QuickEditorWindow() {
       lastSyncedContentRef.current = content;
       syncDirtyState(content.trim().length > 0);
       if (!source || previousContent === content) return;
-      window.electronAPI.syncQuickEditorContent({ content, source });
+      window.electronAPI.syncQuickEditorContent({
+        content,
+        source,
+        baseContent: previousContent ?? undefined,
+      });
     },
     [syncDirtyState],
   );
@@ -1152,7 +1194,20 @@ export function QuickEditorWindow() {
 
   useEffect(() => {
     const bridgeWindow = window as QuickEditorBridgeWindow;
-    bridgeWindow.__getQuickEditorContent = getCurrentEditorContent;
+    bridgeWindow["__getQuickEditorContent"] = getCurrentEditorContent;
+    bridgeWindow["__getQuickEditorPendingChange"] = async () => {
+      // 只把尚未送入主进程的本地输入交给关闭流程，干净窗口绝不序列化旧快照写盘。
+      while (serializingRef.current) await serializingRef.current;
+      if (!localChangeRef.current) return null;
+      const revision = syncRevisionRef.current;
+      const content = await getCurrentEditorContent();
+      const baseContent = lastSyncedContentRef.current ?? undefined;
+      if (revision === syncRevisionRef.current) {
+        localChangeRef.current = false;
+        lastSyncedContentRef.current = content;
+      }
+      return { content, baseContent };
+    };
     // 模式切换只更新内容读取回调，不能清除草稿的未保存状态。
 
     bridgeWindow["__getNextDirtyEditor"] = async () => {
@@ -1186,7 +1241,8 @@ export function QuickEditorWindow() {
 
     return () => {
       delete bridgeWindow["__getNextDirtyEditor"];
-      delete bridgeWindow.__getQuickEditorContent;
+      delete bridgeWindow["__getQuickEditorContent"];
+      delete bridgeWindow["__getQuickEditorPendingChange"];
       delete bridgeWindow["__onCloseSaveSuccess"];
     };
   }, [getCurrentEditorContent, syncDirtyState]);
@@ -1227,8 +1283,32 @@ export function QuickEditorWindow() {
     const unsubscribeInitial = window.electronAPI.onQuickEditorInitialContent(
       (content) => void applyIncomingContent(content, true),
     );
+    const receive = async (content: QuickEditorWindowContent) => {
+      if (content.recovery) {
+        showToast(
+          content.conflictPath
+            ? "已保留 " + content.conflictPath.split(/[\\/]/).pop()
+            : "另一版已保留在主窗口的“冲突副本”标签。",
+        );
+        if (!content.source) return;
+      }
+      if (content.baseContent !== undefined) {
+        while (serializingRef.current) await serializingRef.current;
+        const current =
+          pendingMarkdownRef.current ?? lastSyncedContentRef.current;
+        // 远端已在途时的本地输入会发回自己的底稿，等待主进程对该底稿的合并结果。
+        if (
+          !mountedRef.current ||
+          localChangeRef.current ||
+          current !== content.baseContent ||
+          current === content.content
+        )
+          return;
+      }
+      await applyIncomingContent(content);
+    };
     const unsubscribeLive = window.electronAPI.onQuickEditorContentUpdated(
-      (content) => void applyIncomingContent(content),
+      (content) => void receive(content),
     );
     return () => {
       mountedRef.current = false;
@@ -1236,7 +1316,7 @@ export function QuickEditorWindow() {
       unsubscribeInitial();
       unsubscribeLive();
     };
-  }, [applyIncomingContent]);
+  }, [applyIncomingContent, showToast]);
 
   useEffect(() => {
     let active = true;
@@ -1265,43 +1345,79 @@ export function QuickEditorWindow() {
     returnInProgressRef.current = true;
 
     try {
+      while (serializingRef.current) await serializingRef.current;
+      const source = sourceRef.current;
+      if (source?.filePath)
+        await window.electronAPI.flushQuickEditorContent(source);
       const content = await getCurrentEditorContent();
       window.electronAPI.returnToMainWindowFromQuickEditor({
         content,
-        source: sourceRef.current,
+        source,
+        ...(source
+          ? { baseContent: lastSyncedContentRef.current ?? content }
+          : {}),
       });
     } catch {
       returnInProgressRef.current = false;
+      setSaveError("无法返回主窗口，请检查保存结果后重试。");
     }
   }, [getCurrentEditorContent]);
 
-  const handleSave = useCallback(async () => {
-    const content = await getCurrentEditorContent();
-    const source = sourceRef.current;
-    if (source?.filePath) {
+  const handleSave = useCallback(
+    async (saveAs = false) => {
+      let content: string;
       try {
-        // 重试使用实时内容，包括清空文件后的空字符串。
-        window.electronAPI.syncQuickEditorContent({ source, content });
-        await window.electronAPI.flushQuickEditorContent(source);
-        setSaveError(null);
-      } catch (error) {
-        setSaveError(
-          error instanceof Error ? error.message : "保存失败，请重试",
-        );
+        content = await getCurrentEditorContent();
+      } catch {
+        setSaveError("无法读取当前正文，请重试。");
+        return;
       }
-      return;
-    }
-    if (!content.trim()) return;
+      const source = sourceRef.current;
+      if (source?.filePath && !saveAs) {
+        try {
+          // 重试使用实时内容，包括清空文件后的空字符串。
+          window.electronAPI.syncQuickEditorContent({
+            source,
+            content,
+            baseContent: lastSyncedContentRef.current ?? content,
+          });
+          await window.electronAPI.flushQuickEditorContent(source);
+          setSaveError(null);
+        } catch (error) {
+          setSaveError(
+            error instanceof Error ? error.message : "保存失败，请重试",
+          );
+        }
+        return;
+      }
+      if (!source?.filePath && !content.trim()) return;
 
-    const result = await window.electronAPI.saveQuickEditorContent(content);
-    if (result.code !== CodeResult.Success || !result.data) return;
-
-    // 保存路径由主进程的系统对话框产生；成功后立即切换为真实文件来源。
-    sourceRef.current = result.data.source;
-    setLinkedFilePath(result.data.filePath);
-    setLinkedRepositoryRoot(result.data.source.repositoryRoot ?? null);
-    syncDirtyState(false);
-  }, [getCurrentEditorContent, syncDirtyState]);
+      try {
+        const result = await window.electronAPI.saveQuickEditorContent(content);
+        if (result.code !== CodeResult.Success || !result.data) {
+          if (result.message) setSaveError(result.message);
+          return;
+        }
+        // 先读取未关联草稿的实时内容，再安装文件基线，避免对话框期间的新输入被旧版本遮盖。
+        const latest = await getCurrentEditorContent();
+        sourceRef.current = result.data.source;
+        lastSyncedContentRef.current = latest;
+        setLinkedFilePath(result.data.filePath);
+        setLinkedRepositoryRoot(result.data.source.repositoryRoot ?? null);
+        setSaveError(null);
+        syncDirtyState(false);
+        if (latest !== content)
+          window.electronAPI.syncQuickEditorContent({
+            source: result.data.source,
+            content: latest,
+            baseContent: content,
+          });
+      } catch {
+        setSaveError("请检查保存位置和写入权限后重试。");
+      }
+    },
+    [getCurrentEditorContent, syncDirtyState],
+  );
 
   const handleRevealInFileManager = useCallback(() => {
     if (!linkedFilePath) return;
@@ -1553,7 +1669,12 @@ export function QuickEditorWindow() {
             )}
           </button>
         </div>
-        <div className="quick-editor-window__drag-region" aria-hidden="true" />
+        <div
+          className="quick-editor-window__drag-region"
+          title={linkedFilePath ?? undefined}
+        >
+          {linkedFilePath ? discardFileName : null}
+        </div>
         <div className="quick-editor-window__actions quick-editor-window__actions--right">
           {!showMoreActions ? (
             <button
@@ -1611,6 +1732,15 @@ export function QuickEditorWindow() {
               >
                 重试保存
               </button>
+              {linkedFilePath && (
+                <button
+                  type="button"
+                  className="rounded px-2 py-1 hover:bg-[var(--hover-bg)]"
+                  onClick={() => void handleSave(true)}
+                >
+                  另存为
+                </button>
+              )}
             </div>
           ) : null}
           {richLoadFailed ? (

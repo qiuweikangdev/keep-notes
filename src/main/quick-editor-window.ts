@@ -11,6 +11,8 @@ import type {
   ShortcutRegistrationResult,
 } from "../shared/types";
 import { CodeResult } from "../shared/types";
+import { mergeDocumentEdits } from "../shared/document-merge";
+import { keepConflictCopy } from "./document-write";
 import { readFileContent, saveAsDialog, writeFileContent } from "./file";
 import { registerFilePathMove, relocatedPath } from "./file-path-move";
 import { handleUpdateWindowClose } from "./update-window-guard";
@@ -54,6 +56,31 @@ const quickEditorWindowSources = new Map<
   NonNullable<QuickEditorWindowContent["source"]>
 >();
 const detachedQuickEditorSources = new Map<BrowserWindow, Set<string>>();
+type QuickSource = NonNullable<QuickEditorWindowContent["source"]>;
+
+interface LinkedDocument {
+  content: string;
+  diskContent: string;
+  recoveries: Set<Promise<void>>;
+}
+
+// 同一主窗口内的多个关联浮窗共享一个工作版本；关闭最后一个窗口后可释放全文。
+const documents = new WeakMap<QuickSource, LinkedDocument>();
+
+function bindDocument(
+  source: QuickSource,
+  content: string,
+  diskContent = content,
+) {
+  const document: LinkedDocument = {
+    content,
+    diskContent,
+    recoveries: new Set(),
+  };
+  documents.set(source, document);
+  return document;
+}
+
 interface QuickEditorWriteSnapshot {
   content: string;
   owner: BrowserWindow | null;
@@ -182,9 +209,53 @@ function persistQuickEditorFile(
     state.isWriting = true;
 
     while (quickEditorFileWrites.get(filePath) === state) {
-      const { content } = state.snapshot;
+      const { content, source, owner } = state.snapshot;
+      const linked = documents.get(source);
+      let saved = content;
       try {
-        await writeFileContent(filePath, content);
+        const result = await writeFileContent(
+          filePath,
+          content,
+          linked?.diskContent,
+        );
+        saved = result?.content ?? content;
+        if (linked) {
+          const latest = linked.content === content;
+          if (latest || !result?.conflictPath)
+            linked.diskContent = latest ? saved : content;
+          if (latest && saved !== content) {
+            linked.content = saved;
+            publishDocument(
+              source,
+              owner,
+              content,
+              saved,
+              null,
+              content,
+              true,
+              saved,
+            );
+          }
+          if (result?.conflictPath) {
+            const notice = {
+              recovery: true,
+              source: null,
+              content,
+              conflictPath: result.conflictPath,
+            };
+            if (owner && !owner.isDestroyed())
+              owner.webContents.send(
+                IPC_CHANNELS.QUICK_EDITOR.CONTENT_UPDATED,
+                notice,
+              );
+            for (const [win, candidate] of quickEditorWindowSources)
+              if (!win.isDestroyed() && documents.get(candidate) === linked)
+                win.webContents.send(
+                  IPC_CHANNELS.QUICK_EDITOR.CONTENT_UPDATED,
+                  notice,
+                );
+          }
+        }
       } catch (error) {
         // 写入失败保留最新快照；等待者和关联浮窗都必须得到失败状态。
         state.error = error instanceof Error ? error : new Error(String(error));
@@ -194,11 +265,13 @@ function persistQuickEditorFile(
         return;
       }
 
-      if (state.snapshot.content === content) {
+      if (
+        state.snapshot.content === content &&
+        documents.get(state.snapshot.source) === linked
+      ) {
         quickEditorFileWrites.delete(filePath);
         publishQuickEditorSaveState(filePath, null);
         // 只有写入的最后一版才回执给来源窗口，避免误清其他工作区或后续输入。
-        const { owner, source } = state.snapshot;
         if (
           owner &&
           !owner.isDestroyed() &&
@@ -207,7 +280,7 @@ function persistQuickEditorFile(
           owner.webContents.send(IPC_CHANNELS.QUICK_EDITOR.SAVE_STATE, {
             filePath,
             error: null,
-            savedContent: content,
+            savedContent: saved,
           });
         }
         state.resolve();
@@ -275,7 +348,19 @@ function normalizeQuickEditorWindowContent(
   const normalizedSource = normalizeQuickEditorSource(source);
   if (!normalizedSource) return null;
 
-  return { content, source: normalizedSource };
+  const { baseContent, diskContent, previousSource } = value as Record<
+    string,
+    unknown
+  >;
+  return {
+    content,
+    source: normalizedSource,
+    ...(typeof baseContent === "string" ? { baseContent } : {}),
+    ...(typeof diskContent === "string" ? { diskContent } : {}),
+    ...(previousSource
+      ? { previousSource: normalizeQuickEditorSource(previousSource) }
+      : {}),
+  };
 }
 
 function hasSameQuickEditorSource(
@@ -578,6 +663,18 @@ export function createQuickEditorWindow(
   const collapseState = createQuickEditorCollapseState(bounds.height);
   quickEditorCollapseStates.set(win, collapseState);
   if (initialContent?.source) {
+    const known = getKnownQuickEditorSource(initialContent.source, mainWindow);
+    const existing = known && documents.get(known);
+    if (existing) {
+      documents.set(initialContent.source, existing);
+      initialContent.content = existing.content;
+    } else {
+      bindDocument(
+        initialContent.source,
+        initialContent.content,
+        initialContent.diskContent,
+      );
+    }
     quickEditorWindowSources.set(win, initialContent.source);
     // 用户再次从主标签显式创建浮窗时，恢复这条来源的双向实时同步。
     clearDetachedQuickEditorSource(mainWindow, initialContent.source);
@@ -600,9 +697,17 @@ export function createQuickEditorWindow(
   if (initialContent) {
     win.webContents.once("did-finish-load", () => {
       if (!win.isDestroyed()) {
+        const source = quickEditorWindowSources.get(win);
         win.webContents.send(
           IPC_CHANNELS.QUICK_EDITOR.INITIAL_CONTENT,
-          initialContent,
+          source
+            ? {
+                ...initialContent,
+                source,
+                content:
+                  documents.get(source)?.content ?? initialContent.content,
+              }
+            : initialContent,
         );
       }
     });
@@ -622,24 +727,48 @@ export function createQuickEditorWindow(
       closingQuickEditorWindows.add(win);
       void (async () => {
         try {
-          // 关闭前读取实时富文本，不能只等待已进入 IPC 的旧序列化快照。
-          let snapshot: unknown = await win.webContents.executeJavaScript(
-            "window.__getQuickEditorContent?.()",
-          );
-          while (!win.isDestroyed()) {
-            if (typeof snapshot !== "string")
-              throw new Error("编辑器尚未就绪，请稍后重试");
-            persistQuickEditorFile(source.filePath!, {
-              content: snapshot,
-              owner: mainWindow,
-              source,
-            });
-            await flushQuickEditorContent(source);
-            if (win.isDestroyed()) return;
-            const current: unknown = await win.webContents.executeJavaScript(
-              "window.__getQuickEditorContent?.()",
+          // 浮窗已经送入写入队列的内容只需等待。只在检测到新的本地输入时提交快照。
+          const read = () =>
+            win.webContents.executeJavaScript(
+              "window.__getQuickEditorPendingChange ? window.__getQuickEditorPendingChange() : window.__getQuickEditorContent?.()",
             );
-            if (current === snapshot) {
+          let snapshot: unknown = await read();
+          while (!win.isDestroyed()) {
+            const currentSource = quickEditorWindowSources.get(win);
+            if (!currentSource?.filePath)
+              throw new Error("关联文件已变化，请重试。");
+            const document = documents.get(currentSource);
+            if (typeof snapshot === "string") {
+              if (snapshot !== document?.content)
+                syncQuickEditorContent(
+                  { source: currentSource, content: snapshot },
+                  win,
+                );
+            } else if (snapshot !== null) {
+              if (
+                !snapshot ||
+                typeof snapshot !== "object" ||
+                !("content" in snapshot) ||
+                typeof snapshot.content !== "string"
+              )
+                throw new Error("编辑器尚未就绪，请稍后重试");
+              syncQuickEditorContent(
+                { ...snapshot, source: currentSource },
+                win,
+              );
+            }
+            if (document?.recoveries.size)
+              await Promise.all(document.recoveries);
+            await flushQuickEditorContent(currentSource);
+            if (win.isDestroyed()) return;
+            const current: unknown = await read();
+            if (
+              currentSource === quickEditorWindowSources.get(win) &&
+              !quickEditorFileWrites.has(currentSource.filePath) &&
+              !document?.recoveries.size &&
+              (current === null ||
+                (typeof current === "string" && current === snapshot))
+            ) {
               win.destroy();
               return;
             }
@@ -855,7 +984,9 @@ export async function prepareQuickEditorsForUpdate(
 ): Promise<() => Promise<boolean>> {
   for (const win of windows) {
     const content = await readQuickEditorForUpdate(win);
-    if (!quickEditorWindowSources.get(win)?.filePath && content.trim()) {
+    const source = quickEditorWindowSources.get(win);
+    if (source) await Promise.all(documents.get(source)?.recoveries ?? []);
+    if (!source?.filePath && content.trim()) {
       await saveQuickDraftForUpdate(win, content);
     }
   }
@@ -906,9 +1037,13 @@ function associateQuickEditorFile(
     temporaryTitle: null,
     repositoryRoot: null,
   };
+  bindDocument(savedSource, content);
   const savedContent: QuickEditorWindowContent = {
     content,
     source: savedSource,
+    ...(previousSource?.filePath
+      ? { previousSource, baseContent: content }
+      : {}),
   };
   const mainWindow = getQuickEditorMainWindow(win);
 
@@ -948,7 +1083,6 @@ export async function saveQuickEditorContent(
 ): Promise<ApiResponse<QuickEditorSaveResult>> {
   if (
     typeof value !== "string" ||
-    !value.trim() ||
     !win ||
     !quickEditorWindows.has(win) ||
     win.isDestroyed()
@@ -957,12 +1091,12 @@ export async function saveQuickEditorContent(
   }
 
   const source = quickEditorWindowSources.get(win);
-  if (source?.filePath) {
-    return {
-      code: CodeResult.Fail,
-      message: "Quick editor is already linked to a file",
-    };
-  }
+  const failed = source?.filePath
+    ? quickEditorFileWrites.get(source.filePath)
+    : undefined;
+  if (source?.filePath && (!failed?.error || failed.snapshot.source !== source))
+    return { code: CodeResult.Fail, message: "文件状态已变化，请重试保存。" };
+  if (!source?.filePath && !value.trim()) return { code: CodeResult.Fail };
 
   const result = await saveAsDialog(
     win,
@@ -970,6 +1104,13 @@ export async function saveQuickEditorContent(
     source?.temporaryTitle ?? undefined,
   );
   if (result.code === CodeResult.Success && result.data) {
+    // 仅解除已由本次另存接管的失败队列，不能丢弃对话框期间到达的后续写入。
+    if (
+      source?.filePath &&
+      failed &&
+      quickEditorFileWrites.get(source.filePath) === failed
+    )
+      quickEditorFileWrites.delete(source.filePath);
     const savedSource = associateQuickEditorFile(
       win,
       result.data.filePath,
@@ -1006,68 +1147,208 @@ export function returnToMainWindowFromQuickEditor(
   focusMainWindow(mainWindow);
 }
 
-/** 在关联的标签页与浮窗之间广播实时编辑快照。 */
+/** 同一个来源的消息按主进程接收顺序合并。每个接收者都要核对自己编辑前的版本。 */
+function publishDocument(
+  source: QuickSource,
+  owner: BrowserWindow | null,
+  previous: string,
+  content: string,
+  sender: BrowserWindow | null,
+  submitted: string,
+  versioned = true,
+  diskContent?: string,
+) {
+  const send = (win: BrowserWindow, target: QuickSource) => {
+    if (win.isDestroyed() || (win === sender && submitted === content)) return;
+    const baseContent = win === sender ? submitted : previous;
+    win.webContents.send(IPC_CHANNELS.QUICK_EDITOR.CONTENT_UPDATED, {
+      source: target,
+      content,
+      ...(versioned ? { baseContent } : {}),
+      ...(diskContent !== undefined ? { diskContent } : {}),
+    });
+  };
+  if (owner && !isDetachedQuickEditorSource(owner, source)) send(owner, source);
+  for (const [win, linked] of quickEditorWindowSources) {
+    if (
+      getQuickEditorMainWindow(win) !== owner ||
+      !hasSameQuickEditorSource(linked, source)
+    )
+      continue;
+    send(win, linked);
+  }
+}
+
+// 先把第二份完整版本放在可恢复的位置，再允许冲突方切换回共享正文。
+function preserveConflict(
+  document: LinkedDocument,
+  source: QuickSource,
+  owner: BrowserWindow | null,
+  sender: BrowserWindow,
+  submitted: string,
+) {
+  const save = async () => {
+    let conflictPath: string | undefined;
+    if (source.filePath) {
+      try {
+        conflictPath = await keepConflictCopy(source.filePath, submitted);
+      } catch {
+        // 无法创建副本时回退到主窗的受关闭保护草稿。没有主窗则保留浮窗原文。
+        if (!owner || owner.isDestroyed()) {
+          publishQuickEditorSaveState(
+            source.filePath,
+            "无法建立冲突副本，请另存当前内容。",
+          );
+          throw new Error("无法建立冲突副本，请另存当前内容。");
+        }
+      }
+    }
+    if (owner && !owner.isDestroyed()) {
+      owner.webContents.send(IPC_CHANNELS.QUICK_EDITOR.CONTENT_UPDATED, {
+        recovery: true,
+        conflictPath,
+        source: null,
+        content: submitted,
+      });
+    } else if (!conflictPath) {
+      throw new Error("主窗口不可用，请先保存浮窗中的修改。");
+    }
+    if (!sender.isDestroyed()) {
+      sender.webContents.send(IPC_CHANNELS.QUICK_EDITOR.CONTENT_UPDATED, {
+        source,
+        baseContent: submitted,
+        content: document.content,
+        ...(sender === owner ? {} : { recovery: true, conflictPath }),
+      });
+    }
+  };
+  const pending = save();
+  document.recoveries.add(pending);
+  void pending.then(
+    () => document.recoveries.delete(pending),
+    () => {
+      /* 保存失败时关闭流程仍须阻止销毁原窗口。 */
+    },
+  );
+}
+
+function rebindSource(
+  owner: BrowserWindow,
+  previous: QuickSource,
+  next: QuickSource,
+  diskContent: string,
+) {
+  const original = getKnownQuickEditorSource(previous, owner);
+  if (!original || original.tabId !== next.tabId) return;
+  const document = documents.get(original);
+  if (!document) return;
+  clearDetachedQuickEditorSource(owner, original);
+  // 为新路径建立独立写入身份，旧路径上还在途的回执不能修改新文件的基线。
+  const samePath = previous.filePath === next.filePath;
+  const updated = samePath
+    ? document
+    : bindDocument(next, document.content, diskContent);
+  documents.set(next, updated);
+  for (const [win, linked] of quickEditorWindowSources) {
+    if (
+      getQuickEditorMainWindow(win) !== owner ||
+      !hasSameQuickEditorSource(linked, previous)
+    )
+      continue;
+    quickEditorWindowSources.set(win, next);
+    if (!win.isDestroyed())
+      win.webContents.send(IPC_CHANNELS.QUICK_EDITOR.SOURCE_UPDATED, next);
+  }
+  return next;
+}
+
 export function syncQuickEditorContent(
   value: unknown,
   sender: BrowserWindow | null = null,
 ): void {
-  const incomingContent = normalizeQuickEditorWindowContent(value);
-  if (!incomingContent?.source) return;
-
-  const senderIsQuickEditor = sender !== null && quickEditorWindows.has(sender);
-  const mainWindow = senderIsQuickEditor
-    ? getQuickEditorMainWindow(sender!)
-    : sender;
-  const source = senderIsQuickEditor
-    ? quickEditorWindowSources.get(sender!)
-    : (getKnownQuickEditorSource(incomingContent.source, mainWindow) ??
-      incomingContent.source);
+  const incoming = normalizeQuickEditorWindowContent(value);
+  if (!incoming?.source) return;
+  const quick = sender && quickEditorWindows.has(sender) ? sender : null;
+  const owner = quick
+    ? getQuickEditorMainWindow(quick)
+    : (sender ?? getMainWindow());
+  const source = quick
+    ? quickEditorWindowSources.get(quick)
+    : ((owner && incoming.previousSource
+        ? rebindSource(
+            owner,
+            incoming.previousSource,
+            incoming.source,
+            incoming.diskContent ?? incoming.content,
+          )
+        : undefined) ?? getKnownQuickEditorSource(incoming.source, owner));
   if (!source) return;
-
-  const content: QuickEditorWindowContent = {
-    content: incomingContent.content,
+  const document = documents.get(source);
+  if (!document) return;
+  const previous = document.content;
+  const content =
+    incoming.baseContent === undefined
+      ? incoming.content
+      : mergeDocumentEdits(incoming.baseContent, previous, incoming.content);
+  if (content === null) {
+    if (sender)
+      preserveConflict(document, source, owner, sender, incoming.content);
+    return;
+  }
+  document.content = content;
+  if (!quick) {
+    clearDetachedQuickEditorSource(owner, source);
+    if (incoming.diskContent !== undefined)
+      document.diskContent = incoming.diskContent;
+  } else if (
+    source.filePath &&
+    (previous !== content || document.diskContent !== content)
+  ) {
+    // 路径只取自主进程记录的关联关系，避免写入浮窗临时传来的其他路径。
+    persistQuickEditorFile(source.filePath, { content, owner, source });
+  }
+  publishDocument(
     source,
-  };
-  if (senderIsQuickEditor) {
-    if (source.filePath) {
-      // 来源路径取自主进程创建浮窗时保存的关联关系，不信任渲染进程临时传入的路径。
-      persistQuickEditorFile(source.filePath, {
-        content: content.content,
-        owner: mainWindow,
+    owner,
+    previous,
+    content,
+    sender,
+    incoming.content,
+    incoming.baseContent !== undefined,
+    incoming.diskContent,
+  );
+}
+
+/** 主标签的自动保存和浮窗实时写入排在同一条队列，不让迟到的主窗请求重新覆盖。 */
+export async function saveEditorDocument(
+  owner: BrowserWindow | null,
+  path: string,
+  content: string,
+  baseContent?: string,
+) {
+  if (owner && baseContent !== undefined) {
+    for (const [win, source] of quickEditorWindowSources) {
+      if (
+        source.filePath !== path ||
+        getQuickEditorMainWindow(win) !== owner ||
+        isDetachedQuickEditorSource(owner, source)
+      )
+        continue;
+      const document = documents.get(source);
+      if (!document) continue;
+      await Promise.all(document.recoveries);
+      persistQuickEditorFile(path, {
         source,
+        owner,
+        content: document.content,
       });
+      await flushQuickEditorContent(source);
+      if (document.diskContent !== content)
+        return { content: document.diskContent };
+      return;
     }
-
-    if (
-      !isDetachedQuickEditorSource(mainWindow, source) &&
-      mainWindow &&
-      !mainWindow.isDestroyed()
-    ) {
-      mainWindow.webContents.send(
-        IPC_CHANNELS.QUICK_EDITOR.CONTENT_UPDATED,
-        content,
-      );
-    }
-  } else {
-    // 主标签再次产生编辑时，说明该来源已经重新打开，可恢复浮窗到主窗口的同步。
-    clearDetachedQuickEditorSource(mainWindow, source);
   }
-
-  for (const win of quickEditorWindows) {
-    const windowSource = quickEditorWindowSources.get(win);
-    if (
-      win === sender ||
-      win.isDestroyed() ||
-      !windowSource ||
-      (senderIsQuickEditor
-        ? !mainWindow || getQuickEditorMainWindow(win) !== mainWindow
-        : mainWindow && getQuickEditorMainWindow(win) !== mainWindow) ||
-      !hasSameQuickEditorSource(windowSource, source)
-    ) {
-      continue;
-    }
-    win.webContents.send(IPC_CHANNELS.QUICK_EDITOR.CONTENT_UPDATED, content);
-  }
+  return writeFileContent(path, content, baseContent);
 }
 
 /** 标签关闭后停止把关联浮窗的实时输入推回主窗口，避免自动重建标签。 */

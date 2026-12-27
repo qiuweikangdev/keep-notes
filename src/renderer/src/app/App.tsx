@@ -13,6 +13,7 @@ import { ExportController, ExportSuccessToast } from "@/features/export";
 import { HomePage } from "@/pages/home";
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import type { ReactNode } from "react";
+import { showAppToast } from "@/lib/app-toast";
 import { useUIStore } from "@/store/ui.store";
 import { useShortcutsStore } from "@/store/shortcuts.store";
 import { useReminderStore } from "@/store/reminder.store";
@@ -105,7 +106,9 @@ function restoreQuickEditorSource(
       (tab) =>
         tab.id === source.tabId &&
         (tab.filePath === source.filePath ||
-          (tab.filePath === null && source.filePath !== null)),
+          (tab.filePath === null && source.filePath !== null) ||
+          (content.previousSource?.tabId === tab.id &&
+            content.previousSource.filePath === tab.filePath)),
     );
   const pathMatch = source.filePath
     ? state.panelGroups
@@ -126,8 +129,18 @@ function restoreQuickEditorSource(
     return;
   }
 
+  if (
+    content.baseContent !== undefined &&
+    target.tab.content !== content.baseContent &&
+    target.tab.content !== content.content
+  ) {
+    // 对方发出这份快照之后本地已经编辑，等待主进程对本地提交的合并回执。
+    if (openDraftWhenTargetMissing)
+      state.setActiveTab(target.groupId, target.tab.id);
+    return;
+  }
   const isNewFileAssociation =
-    target.tab.filePath === null && source.filePath !== null;
+    target.tab.filePath !== source.filePath && source.filePath !== null;
   const targetFilePath = source.filePath ?? target.tab.filePath;
   if (isNewFileAssociation) {
     // 浮窗另存期间主窗可能继续输入，保留冲突的草稿；空白新标签可直接接收正文。
@@ -139,6 +152,12 @@ function restoreQuickEditorSource(
         ?.hasPendingDocumentChange?.()
     )
       return;
+    if (
+      target.tab.filePath &&
+      editorSaveCoordinator.getPendingContent(target.tab.filePath) ===
+        content.content
+    )
+      editorSaveCoordinator.cancel(target.tab.filePath);
     state.setTabFilePath(target.groupId, target.tab.id, source.filePath);
   }
 
@@ -413,22 +432,39 @@ function MainApplication() {
       }
 
       for (const group of state.panelGroups) {
-        const previousGroup = previousState.panelGroups.find(
-          (item) => item.id === group.id,
-        );
-        if (!previousGroup) continue;
-
         for (const tab of group.tabs) {
           if (linkedTabIds && !linkedTabIds.has(tab.id)) continue;
-          const previousTab = previousGroup.tabs.find(
+          const previousGroup = previousState.panelGroups.find((candidate) =>
+            candidate.tabs.some((item) => item.id === tab.id),
+          );
+          const previousTab = previousGroup?.tabs.find(
             (item) => item.id === tab.id,
           );
-          if (!previousTab || previousTab.content === tab.content) continue;
-
+          if (!previousTab || !previousGroup) continue;
+          const previousSource = {
+            groupId: previousGroup.id,
+            tabId: tab.id,
+            filePath: previousTab.filePath,
+          };
+          const pathChanged = previousTab.filePath !== tab.filePath;
+          const rebind =
+            previousGroup.id !== group.id ||
+            (pathChanged &&
+              tab.filePath &&
+              tab.saveAsRevision !== previousTab.saveAsRevision);
+          if (pathChanged && !rebind) {
+            // 在原标签打开另一份文件时不能将浮窗误绑过去。
+            window.electronAPI.detachQuickEditorSource(previousSource);
+            continue;
+          }
+          if (!rebind && previousTab.content === tab.content) continue;
           const source = {
             groupId: group.id,
             tabId: tab.id,
             filePath: tab.filePath,
+            ...(rebind
+              ? { temporaryTitle: tab.temporaryTitle, repositoryRoot: null }
+              : {}),
           };
           const received = receivedQuickEditorContentRef.current;
           if (
@@ -442,6 +478,12 @@ function MainApplication() {
 
           window.electronAPI.syncQuickEditorContent({
             content: tab.content,
+            baseContent: previousTab.content,
+            ...(rebind ? { previousSource } : {}),
+            ...((rebind || tab.diskContent === tab.content) &&
+            tab.diskContent !== undefined
+              ? { diskContent: tab.diskContent }
+              : {}),
             source,
           });
         }
@@ -492,7 +534,49 @@ function MainApplication() {
       }
     };
 
-    return window.electronAPI.onQuickEditorContentUpdated(applyLiveContent);
+    return window.electronAPI.onQuickEditorContentUpdated((content) => {
+      if (content.recovery) {
+        if (content.conflictPath) {
+          showAppToast(
+            "两份修改无法自动合并，已在原文件旁保留 " +
+              content.conflictPath.split(/[\\/]/).pop(),
+          );
+        } else {
+          useEditorStore.getState().openConflictDraft(content.content);
+          showAppToast("两份修改无法自动合并，另一版已保留在“冲突副本”标签。");
+        }
+        return;
+      }
+      const source = content.source;
+      if (source && content.baseContent !== undefined) {
+        const tab = useEditorStore
+          .getState()
+          .panelGroups.flatMap((g) => g.tabs)
+          .find((t) => t.id === source.tabId && t.filePath === source.filePath);
+        const path = tab && getEditorDocumentPath(tab);
+        if (
+          path &&
+          richDocumentSessionManager
+            .getRuntime(path)
+            ?.hasPendingDocumentChange?.()
+        ) {
+          // 不能用远端消息中断尚未序列化的本地事务。发送本地版本后再校验消息的底稿。
+          void richDocumentSessionManager
+            .serializePendingChange(path)
+            .then(() => {
+              if (
+                !richDocumentSessionManager
+                  .getRuntime(path)
+                  ?.hasPendingDocumentChange?.()
+              )
+                applyLiveContent(content);
+            })
+            .catch(() => showAppToast("本地修改尚未同步，请先保存或另存。"));
+          return;
+        }
+      }
+      applyLiveContent(content);
+    });
   }, []);
 
   useEffect(() => {

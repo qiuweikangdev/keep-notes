@@ -21,6 +21,7 @@ function seedTab(filePath: string | null, content: string): void {
             ...group.tabs[0],
             id: "tab-close",
             filePath,
+            diskContent: filePath ? content : undefined,
             pendingFilePath: null,
             content,
             isDirty: true,
@@ -85,7 +86,11 @@ describe("closeEditorTab", () => {
       closeEditorTab(useEditorStore.getState().activeGroupId, "tab-close"),
     ).resolves.toBe(true);
 
-    expect(writeFile).toHaveBeenCalledWith("C:/notes/close.md", "latest");
+    expect(writeFile).toHaveBeenCalledWith(
+      "C:/notes/close.md",
+      "latest",
+      "stale",
+    );
     expect(useEditorStore.getState().panelGroups[0]?.tabs).toHaveLength(0);
     unregister();
   });
@@ -117,7 +122,7 @@ describe("closeEditorTab", () => {
       finish();
       const closed = await closing;
       expect(writeFile.mock.calls).toEqual([
-        ["C:/notes/close.md", "Old document"],
+        ["C:/notes/close.md", "Old document", "Old document"],
       ]);
       expect(closed).toBe(false);
       expect(useEditorStore.getState().panelGroups[0].tabs[0]).toMatchObject({

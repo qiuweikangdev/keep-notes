@@ -5,7 +5,7 @@ import { useUIStore } from "@/store/ui.store";
 import { useElectron } from "@/hooks/use-electron";
 import { usePanel } from "@/hooks/use-panel";
 import { useTheme } from "@/hooks/use-theme";
-import { CodeResult } from "@/types";
+import { saveEditorAs } from "@/features/editor/lib/save-editor-as";
 import {
   useShortcutsStore,
   type ShortcutAction,
@@ -143,8 +143,26 @@ function markSaveAsSuccess(snapshot: SaveTarget, filePath: string) {
     return;
   const state = useEditorStore.getState();
   if (target.groupId && target.tabId) {
-    state.setTabFilePath(target.groupId, target.tabId, filePath);
-    state.setTabDirty(target.groupId, target.tabId, false);
+    state.setTabFilePath(
+      target.groupId,
+      target.tabId,
+      filePath,
+      snapshot.content,
+    );
+    if (
+      target.filePath &&
+      target.filePath !== filePath &&
+      editorSaveCoordinator.getPendingContent(target.filePath) ===
+        snapshot.content &&
+      !useEditorStore
+        .getState()
+        .panelGroups.some((group) =>
+          group.tabs.some((tab) => tab.filePath === target.filePath),
+        )
+    ) {
+      // 旧文件保存失败后另存为，不能继续用旧路径重试这一版内容。
+      editorSaveCoordinator.cancel(target.filePath);
+    }
     return;
   }
 
@@ -197,15 +215,11 @@ export function useKeyboardShortcuts() {
       await editorSaveCoordinator.flush(snapshot.filePath);
       return;
     }
-    const result = snapshot.temporaryTitle
-      ? await window.electronAPI.saveAs(
-          snapshot.content,
-          snapshot.temporaryTitle,
-        )
-      : await window.electronAPI.saveAs(snapshot.content);
-    if (result.code === CodeResult.Success && result.data) {
-      markSaveAsSuccess(snapshot, result.data.filePath);
-    }
+    const savedPath = await saveEditorAs(
+      snapshot.content,
+      snapshot.temporaryTitle,
+    );
+    if (savedPath) markSaveAsSuccess(snapshot, savedPath);
   }, []);
 
   const handleKeyDown = useCallback(

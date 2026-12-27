@@ -82,12 +82,10 @@ export function useSplitSourceEdit(
     pending.current = edit;
     setDraft({ ...edit });
     const saveDraft = () => {
-      const state = useEditorStore.getState();
-      const group = state.activeGroupId;
-      const draftId = state.addTab(group);
-      state.setTabMode(group, draftId, "source");
-      state.setTabContent(group, draftId, edit.value);
-      showAppToast("两栏的修改无法自动合并，源码已保留在新的未命名标签。");
+      useEditorStore.getState().openConflictDraft(edit.value);
+      showAppToast(
+        "两栏的修改无法自动合并，源码已保留在新的未命名标签“冲突副本”中。",
+      );
     };
     const flush = async () => {
       try {

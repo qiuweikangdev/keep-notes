@@ -61,6 +61,8 @@ export interface EditorTab {
   temporaryTitle?: string | null;
   /** 当前正文所基于的文件快照，不随输入和撤销提前更新。 */
   diskContent?: string;
+  /** 仅用户另存为时改变，用于区分标签复用和浮窗一起切换保存位置。 */
+  saveAsRevision?: number;
   content: string;
   wordCount: number;
   isDirty: boolean;
@@ -122,6 +124,7 @@ export interface EditorState {
   // 标签页操作
   addTab: (groupId: string, filePath?: string | null) => string;
   openQuickEditorDraft: (content: string) => string | null;
+  openConflictDraft: (content: string) => void;
   removeTab: (groupId: string, tabId: string) => void;
   setActiveTab: (groupId: string, tabId: string) => void;
   moveTab: (
@@ -435,6 +438,26 @@ export const useEditorStore = create<EditorState>()(
           return newTab.id;
         },
 
+        openConflictDraft: (content) => {
+          // 冲突版本可能正好是清空整篇文档，仍需提供可命名、可另存的完整副本。
+          const tab: EditorTab = {
+            ...createDefaultTab(),
+            temporaryTitle: "冲突副本",
+            content,
+            wordCount: content.length,
+            mode: "source",
+            isDirty: true,
+            saveStatus: "dirty",
+          };
+          set((state) => ({
+            panelGroups: state.panelGroups.map((group) =>
+              group.id === state.activeGroupId
+                ? { ...group, tabs: [...group.tabs, tab], activeTabId: tab.id }
+                : group,
+            ),
+          }));
+        },
+
         openQuickEditorDraft: (content: string) => {
           if (!content.trim()) return null;
 
@@ -676,6 +699,7 @@ export const useEditorStore = create<EditorState>()(
                     filePath: path,
                     pendingFilePath: null,
                     temporaryTitle: path ? null : tab.temporaryTitle,
+                    saveAsRevision: (tab.saveAsRevision ?? 0) + 1,
                     diskContent: path
                       ? (savedContent ?? tab.content)
                       : undefined,
@@ -963,6 +987,9 @@ export const useEditorStore = create<EditorState>()(
                   ? {
                       ...tab,
                       saveStatus: status,
+                      ...(status === "clean"
+                        ? { diskContent: tab.content }
+                        : {}),
                       isDirty: status !== "clean",
                       errorMessage: message,
                     }

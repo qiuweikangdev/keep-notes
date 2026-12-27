@@ -989,11 +989,66 @@ describe("App shortcuts", () => {
 
     expect(window.electronAPI.syncQuickEditorContent).toHaveBeenCalledWith({
       content: "# Live tab update",
+      baseContent: "# Previous draft",
       source: {
         groupId: "group-1",
         tabId: "tab-1",
         filePath: "/workspace/notes/today.md",
       },
+    });
+  });
+
+  it("links a saved draft without requiring a text change and detaches on tab reuse", () => {
+    render(<App />);
+    const notify = appMocks.subscribe.mock.calls[0][0] as (
+      state: EditorStoreSnapshot,
+      old: EditorStoreSnapshot,
+    ) => void;
+    const before = floatingEditorSnapshot("same");
+    const saved = {
+      panelGroups: [
+        {
+          id: "group-1",
+          tabs: [
+            {
+              id: "tab-1",
+              filePath: "/saved.md",
+              content: "same",
+              diskContent: "same",
+              saveAsRevision: 1,
+            },
+          ],
+        },
+      ],
+    };
+    act(() => notify(saved, before));
+    expect(window.electronAPI.syncQuickEditorContent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        previousSource: { groupId: "group-1", tabId: "tab-1", filePath: null },
+        source: expect.objectContaining({ filePath: "/saved.md" }),
+        diskContent: "same",
+      }),
+    );
+    const other = {
+      panelGroups: [
+        {
+          id: "group-1",
+          tabs: [
+            {
+              ...saved.panelGroups[0].tabs[0],
+              filePath: "/other.md",
+              content: "other",
+            },
+          ],
+        },
+      ],
+    };
+    act(() => notify(other, saved));
+    expect(window.electronAPI.syncQuickEditorContent).toHaveBeenCalledOnce();
+    expect(window.electronAPI.detachQuickEditorSource).toHaveBeenCalledWith({
+      groupId: "group-1",
+      tabId: "tab-1",
+      filePath: "/saved.md",
     });
   });
 

@@ -818,6 +818,7 @@ describe("quick editor content detection", () => {
 
     await waitFor(() => {
       expect(syncQuickEditorContent).toHaveBeenCalledWith({
+        baseContent: "# alpha beta alpha",
         content: "# alpha beta omega",
         source,
       });

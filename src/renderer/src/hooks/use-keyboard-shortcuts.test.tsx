@@ -12,6 +12,7 @@ import {
   type EditorPanelGroup,
   type EditorTab,
 } from "@/store/editor.store";
+import { APP_TOAST_EVENT } from "@/lib/app-toast";
 import { useKeyboardShortcuts } from "./use-keyboard-shortcuts";
 
 function KeyboardShortcutsHarness() {
@@ -271,6 +272,46 @@ describe("useKeyboardShortcuts save action", () => {
       );
     });
     expect(saveAs).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a failed Save As, skips a cancellation and clears the old error on success", async () => {
+    setActiveEditorTab("/notes/failed.md", "untouched");
+    const state = useEditorStore.getState();
+    state.setFileSaveState("/notes/failed.md", "error", "disk full");
+    const toast = vi.fn();
+    window.addEventListener(APP_TOAST_EVENT, toast);
+    try {
+      saveAs.mockResolvedValueOnce({ code: CodeResult.Fail });
+      saveAs.mockResolvedValueOnce({
+        code: CodeResult.Fail,
+        message: "文件保存失败",
+      });
+      render(<KeyboardShortcutsHarness />);
+      menuActionListener?.("saveAs");
+      await waitFor(() => expect(saveAs).toHaveBeenCalledOnce());
+      expect(toast).not.toHaveBeenCalled();
+      menuActionListener?.("saveAs");
+      await waitFor(() => expect(toast).toHaveBeenCalledOnce());
+      expect(toast.mock.calls[0][0].detail.message).toBe("文件保存失败");
+      const current = () => useEditorStore.getState().panelGroups[0].tabs[0];
+      expect(current()).toMatchObject({
+        filePath: "/notes/failed.md",
+        isDirty: true,
+        saveStatus: "error",
+      });
+      menuActionListener?.("saveAs");
+      await waitFor(() =>
+        expect(current()).toMatchObject({
+          filePath: "/notes/new.md",
+          content: "untouched",
+          saveStatus: "clean",
+          isDirty: false,
+          errorMessage: null,
+        }),
+      );
+    } finally {
+      window.removeEventListener(APP_TOAST_EVENT, toast);
+    }
   });
 
   it("uses an untitled tab's temporary title as the save dialog file name", async () => {

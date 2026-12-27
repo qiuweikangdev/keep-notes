@@ -146,7 +146,11 @@ it("shows a save failure and retries the live linked content", async () => {
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "重试保存" }));
   });
-  expect(sync).toHaveBeenLastCalledWith({ source, content: "最后一次修改" });
+  expect(sync).toHaveBeenLastCalledWith({
+    source,
+    content: "最后一次修改",
+    baseContent: "最后一次修改",
+  });
   expect(flush).toHaveBeenCalledWith(source);
   expect(screen.queryByRole("alert")).toBeNull();
 });

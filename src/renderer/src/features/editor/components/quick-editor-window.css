@@ -24,6 +24,13 @@
   min-width: 0;
   flex: 1;
   align-self: stretch;
+  overflow: hidden;
+  padding-inline: 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 35px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .quick-editor-window__actions {

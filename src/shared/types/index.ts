@@ -212,6 +212,13 @@ export interface CloseSaveSnapshot {
 /** 浮窗与来源标签之间传递的编辑器上下文。 */
 export interface QuickEditorWindowContent {
   content: string;
+  /** 输入基于的实际正文。接收者已经继续输入时不得用旧广播替换新版本。 */
+  baseContent?: string;
+  /** 打开脏文件、磁盘刷新或另存为时，文件可能与当前正文不同。 */
+  diskContent?: string;
+  previousSource?: QuickEditorWindowContent["source"];
+  recovery?: boolean;
+  conflictPath?: string;
   source: {
     groupId: string;
     tabId: string;
