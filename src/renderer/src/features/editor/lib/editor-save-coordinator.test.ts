@@ -38,6 +38,48 @@ describe("EditorSaveCoordinator", () => {
     expect(write).toHaveBeenCalledWith("a.md", "two");
   });
 
+  it("keeps an active write until it finishes even when a floating editor saves the same text", async () => {
+    let release!: () => void;
+    const write = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const onCommitted = vi.fn();
+    const onStateChange = vi.fn();
+    const saves = new EditorSaveCoordinator({
+      delayMs: 800,
+      write,
+      onCommitted,
+      onStateChange,
+    });
+    saves.schedule("a.md", "正文");
+    const pending = saves.flush("a.md");
+    saves.acknowledgeLinkedSave("a.md", "正文");
+    expect(saves.hasPending("a.md")).toBe(true);
+    expect(onCommitted).toHaveBeenCalledWith("a.md", "正文", undefined, true);
+    expect(onStateChange).toHaveBeenLastCalledWith("a.md", "saving");
+    release();
+    expect(await pending).toBe(true);
+    expect(saves.hasPending("a.md")).toBe(false);
+    expect(onStateChange).toHaveBeenLastCalledWith("a.md", "clean");
+    expect(write).toHaveBeenCalledOnce();
+  });
+
+  it("does not cancel a newer queued revision or an edit paused for discard", async () => {
+    const write = vi.fn().mockResolvedValue(undefined);
+    const saves = new EditorSaveCoordinator({ delayMs: 800, write });
+    saves.schedule("a.md", "新版");
+    saves.acknowledgeLinkedSave("a.md", "旧版");
+    const pause = await saves.pauseForDiscard(["a.md"]);
+    saves.acknowledgeLinkedSave("a.md", "新版");
+    expect(saves.getPendingContent("a.md")).toBe("新版");
+    pause?.release(new Set());
+    await vi.advanceTimersByTimeAsync(800);
+    expect(write).toHaveBeenCalledExactlyOnceWith("a.md", "新版");
+  });
+
   it("flushes one path without clearing another", async () => {
     const write = vi.fn().mockResolvedValue(undefined);
     const coordinator = new EditorSaveCoordinator({ delayMs: 800, write });

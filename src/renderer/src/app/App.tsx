@@ -576,7 +576,8 @@ function MainApplication() {
               !tab.filePath ||
               tab.pendingFilePath ||
               tab.content !== savedContent ||
-              editorSaveCoordinator.hasPending(tab.filePath),
+              (tab.filePath !== filePath &&
+                editorSaveCoordinator.hasPending(tab.filePath)),
           ) ||
           backgroundEditorSaveCoordinator.hasPending(filePath) ||
           richDocumentSessionManager
@@ -584,7 +585,7 @@ function MainApplication() {
             ?.hasPendingDocumentChange?.()
         )
           return;
-        state.setFileSaveState(filePath, "clean", null);
+        editorSaveCoordinator.acknowledgeLinkedSave(filePath, savedContent);
       },
     );
   }, []);

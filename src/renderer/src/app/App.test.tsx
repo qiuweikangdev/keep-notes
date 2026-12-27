@@ -12,6 +12,7 @@ import type { Reminder, ReminderEditorRequest } from "@/types";
 import type { ThemeName } from "@/config/themes";
 import { editorFindController } from "@/features/editor/lib/editor-find-controller";
 import {
+  editorCache,
   editorSaveCoordinator,
   richDocumentSessionManager,
 } from "@/features/editor/lib/editor-runtime";
@@ -730,6 +731,52 @@ describe("App shortcuts", () => {
     );
     view.unmount();
     expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it("accepts a floating save before the identical debounced write and before reopening", async () => {
+    const filePath = "/workspace/notes/today.md";
+    const source = { groupId: "group-1", tabId: "tab-1", filePath };
+    let acknowledge!: (state: QuickEditorSaveState) => void;
+    const writeFile = vi.fn();
+    Object.assign(window.electronAPI, {
+      writeFile,
+      onQuickEditorSaveState: (listener: typeof acknowledge) => {
+        acknowledge = listener;
+        return () => {};
+      },
+      onQuickEditorContentUpdated: (
+        apply: (value: { content: string; source: typeof source }) => void,
+      ) => {
+        apply({ content: "主窗和浮窗", source });
+        return () => {};
+      },
+    });
+    editorSaveCoordinator.schedule(filePath, "主窗");
+    try {
+      render(<App />);
+      appMocks.editorContent = "主窗和浮窗";
+      expect(editorSaveCoordinator.getPendingContent(filePath)).toBe(
+        appMocks.editorContent,
+      );
+      appMocks.setFileSaveState.mockClear();
+      acknowledge({
+        filePath,
+        error: null,
+        savedContent: appMocks.editorContent,
+      });
+      expect(editorSaveCoordinator.hasPending(filePath)).toBe(false);
+      expect(appMocks.setFileSaveState).toHaveBeenCalledExactlyOnceWith(
+        filePath,
+        "clean",
+        null,
+      );
+      expect(editorCache.getContent(filePath)).toBe(appMocks.editorContent);
+      await editorSaveCoordinator.flush(filePath);
+      expect(writeFile).not.toHaveBeenCalled();
+    } finally {
+      editorSaveCoordinator.cancel(filePath);
+      editorCache.delete(filePath);
+    }
   });
 
   it("preserves pending Markdown and rich edits when a floating write finishes", () => {

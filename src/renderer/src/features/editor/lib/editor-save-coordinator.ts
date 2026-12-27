@@ -70,6 +70,18 @@ export class EditorSaveCoordinator {
     return revision;
   }
 
+  /** 浮窗已把同一版写入磁盘。再次打开浮窗时应使用这次确认的底稿。 */
+  acknowledgeLinkedSave(path: string, content: string): void {
+    const pending = this.pending.get(path);
+    if (this.discarding.has(path) || (pending && pending.content !== content))
+      return;
+
+    // 只撤销尚未发出的重复写入。正在写盘的请求仍持有队列，等自己的回执再清理。
+    if (pending && !pending.inFlight) this.cancel(path);
+    this.options.onCommitted?.(path, content, undefined, true);
+    if (!this.pending.has(path)) this.options.onStateChange?.(path, "clean");
+  }
+
   getPendingPaths(): string[] {
     return [...this.pending.keys()];
   }
