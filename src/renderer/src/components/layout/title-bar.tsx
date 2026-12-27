@@ -24,6 +24,7 @@ import {
   SplitSquareHorizontal,
   SplitSquareVertical,
 } from "lucide-react";
+import { useEditorMenuFocus } from "@/features/editor/lib/editor-body-focus";
 import { useUIStore } from "@/store/ui.store";
 import { useEditorStore } from "@/store/editor.store";
 import { useTheme } from "@/hooks/use-theme";
@@ -97,6 +98,7 @@ export function TitleBar({
     [],
   );
   const titleBarRef = useRef<HTMLDivElement>(null);
+  const { selectBody, onCloseAutoFocus } = useEditorMenuFocus();
   useLayoutEffect(() => {
     const bar = titleBarRef.current;
     const workspace = bar?.closest<HTMLElement>(".workspace-shell");
@@ -628,6 +630,7 @@ export function TitleBar({
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
                 <DropdownMenu.Content
+                  onCloseAutoFocus={onCloseAutoFocus}
                   align="end"
                   sideOffset={6}
                   className="z-[9999] min-w-[160px] overflow-y-auto rounded-lg border p-1 shadow-lg"
@@ -642,7 +645,7 @@ export function TitleBar({
                     <DropdownMenu.Item
                       className="flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none data-[highlighted]:bg-[var(--selection-row-hover)]"
                       style={{ color: "var(--text-primary)" }}
-                      onSelect={editorActions.onNewTab}
+                      onSelect={selectBody(editorActions.onNewTab)}
                     >
                       <Plus className="h-4 w-4" />
                       <span>新建标签页</span>
@@ -722,7 +725,7 @@ export function TitleBar({
                             className="flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none data-[disabled]:opacity-45 data-[highlighted]:bg-[var(--selection-row-hover)]"
                             style={{ color: "var(--text-primary)" }}
                             disabled={editorActions.isTabLoading}
-                            onSelect={editorActions.onModeToggle}
+                            onSelect={selectBody(editorActions.onModeToggle)}
                           >
                             {editorActions.isSourceMode ? (
                               <>
@@ -804,7 +807,9 @@ export function TitleBar({
                         }
                         className="flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none data-[highlighted]:bg-[var(--selection-row-hover)] data-[disabled]:opacity-45"
                         style={{ color: "var(--text-primary)" }}
-                        onSelect={editorActions.onOpenFloatingWindow}
+                        onSelect={selectBody(
+                          editorActions.onOpenFloatingWindow,
+                        )}
                       >
                         <PictureInPicture2 className="h-4 w-4" />
                         <span>浮动窗口</span>

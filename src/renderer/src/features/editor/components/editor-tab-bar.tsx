@@ -34,6 +34,7 @@ import {
   editorNavigationPaintCoordinator,
 } from "../lib/editor-performance";
 import { getEditorDocumentPath } from "../lib/editor-document-path";
+import { createEditorDraft } from "../lib/editor-body-focus";
 import { closeEditorTab } from "../lib/editor-tab-closing";
 import { selectTabBarSignature } from "../lib/editor-view-selectors";
 import {
@@ -121,7 +122,6 @@ export function EditorTabBar({
   useEditorStore(selectTabBarSignature(groupId));
   const layout = useUIStore((state) => state.layout);
   const setActiveTab = useEditorStore((state) => state.setActiveTab);
-  const addTab = useEditorStore((state) => state.addTab);
   const addPanelGroup = useEditorStore((state) => state.addPanelGroup);
   const setTabTemporaryTitle = useEditorStore(
     (state) => state.setTabTemporaryTitle,
@@ -298,8 +298,8 @@ export function EditorTabBar({
     const keyboardFocus =
       list?.contains(document.activeElement) ||
       contextMenuRef.current?.contains(document.activeElement);
-    await closeEditorTab(groupId, tabId);
-    if (!keyboardFocus || !list) return;
+    const closed = await closeEditorTab(groupId, tabId);
+    if (!closed || !keyboardFocus || !list) return;
     // 关闭按钮、菜单和 Delete 键共用焦点恢复。异步保存期间切到正文时不能再抢回焦点。
     requestAnimationFrame(() => {
       if (document.activeElement !== document.body) return;
@@ -324,9 +324,7 @@ export function EditorTabBar({
   };
 
   const handleNewTab = () => {
-    // addTab 只切换组内标签，菜单也可从未激活的面板打开。
-    const tabId = addTab(groupId);
-    setActiveTab(groupId, tabId);
+    createEditorDraft(groupId);
   };
 
   const handleSplit = (
@@ -559,7 +557,10 @@ export function EditorTabBar({
         {group.tabs.map((tab) => {
           const displayPath = tab.pendingFilePath ?? tab.filePath;
           const fileName =
-            displayPath?.split(/[\\/]/).pop() || tab.temporaryTitle || "未命名";
+            displayPath?.split(/[\\/]/).pop() ||
+            tab.temporaryTitle ||
+            tab.untitledLabel ||
+            "未命名";
           const isActive = group.activeTabId === tab.id;
 
           return (

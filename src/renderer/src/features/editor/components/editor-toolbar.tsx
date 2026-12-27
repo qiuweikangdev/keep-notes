@@ -13,6 +13,7 @@ import {
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
+import { useEditorMenuFocus } from "../lib/editor-body-focus";
 import { getDiscardDescription } from "../lib/use-discard-request";
 import { useEditorTabActions } from "../lib/use-editor-tab-actions";
 
@@ -29,6 +30,7 @@ export function EditorToolbar({
   onSplitRight,
   onSplitDown,
 }: EditorToolbarProps) {
+  const { selectBody, onCloseAutoFocus } = useEditorMenuFocus();
   const {
     discardTarget,
     requestDiscard,
@@ -63,6 +65,7 @@ export function EditorToolbar({
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content
+            onCloseAutoFocus={onCloseAutoFocus}
             align="end"
             sideOffset={6}
             collisionPadding={4}
@@ -76,14 +79,14 @@ export function EditorToolbar({
           >
             <EditorActionMenuItem
               icon={<Plus className="h-3.5 w-3.5" />}
-              onSelect={onNewTab}
+              onSelect={selectBody(onNewTab)}
             >
               新建标签页
             </EditorActionMenuItem>
             <EditorActionMenuItem
               icon={<PictureInPicture2 className="h-3.5 w-3.5" />}
               disabled={tab?.loadStatus === "loading"}
-              onSelect={() => void handleOpenFloatingWindow()}
+              onSelect={selectBody(() => void handleOpenFloatingWindow())}
             >
               浮动窗口
             </EditorActionMenuItem>
@@ -107,7 +110,7 @@ export function EditorToolbar({
                     )
                   }
                   disabled={tab.loadStatus === "loading"}
-                  onSelect={handleModeToggle}
+                  onSelect={selectBody(handleModeToggle)}
                 >
                   {tab.mode === "source"
                     ? "切换到富文本模式"

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -49,6 +50,7 @@ import {
   richMatchRanges,
   undoRichReplacement,
 } from "../lib/rich-find";
+import { registerEditorBody } from "../lib/editor-body-focus";
 import { useSplitSourceEdit } from "../lib/use-split-source-edit";
 import { sourceToTextarea } from "../lib/source-line-endings";
 import { revealSourceMatch } from "../lib/source-find-highlight";
@@ -357,6 +359,16 @@ export function EditorWorkspace({
     sourceEditorRef,
     handleSourceChange,
   );
+
+  useLayoutEffect(() => {
+    if (tabMode !== "source" || loading) return;
+    return registerEditorBody(
+      groupId,
+      tabId,
+      "source",
+      sourceEditorRef.current,
+    );
+  }, [groupId, loading, tabId, tabMode, tabResetKey]);
 
   const openFindWidget = useCallback(() => {
     setIsFindOpen(true);

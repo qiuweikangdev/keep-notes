@@ -1,4 +1,5 @@
 import { useEditorStore, type EditorTab } from "@/store/editor.store";
+import { requestEditorBodyFocus } from "./editor-body-focus";
 import { saveEditorAs } from "./save-editor-as";
 import { editorSaveCoordinator, flushEditorChange } from "./editor-runtime";
 
@@ -110,9 +111,26 @@ export function closeEditorTab(
   const existing = closeTasks.get(key);
   if (existing) return existing;
 
-  const task = performCloseEditorTab(groupId, tabId).finally(() => {
-    if (closeTasks.get(key) === task) closeTasks.delete(key);
-  });
+  const origin = document.activeElement;
+  const initial = getTab(groupId, tabId);
+  const task = performCloseEditorTab(groupId, tabId)
+    .then((closed) => {
+      const current = getTab(groupId, tabId);
+      if (
+        !closed &&
+        initial &&
+        current &&
+        current.documentId === initial.documentId &&
+        current.filePath === initial.filePath &&
+        current.mode === initial.mode
+      ) {
+        requestEditorBodyFocus(groupId, tabId, origin);
+      }
+      return closed;
+    })
+    .finally(() => {
+      if (closeTasks.get(key) === task) closeTasks.delete(key);
+    });
   closeTasks.set(key, task);
   return task;
 }

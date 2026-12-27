@@ -16,6 +16,7 @@ import {
 } from "@/features/diff/lib/diff-toast";
 import { areDiffContentsEqual } from "@/features/diff/lib/diff-content";
 import { hasNoHeadVersion, toGitRelativePath } from "./editor-git-actions";
+import { requestEditorBodyFocus } from "./editor-body-focus";
 import { getEditorDocumentPath } from "./editor-document-path";
 import {
   editorCache,
@@ -146,6 +147,7 @@ export function useEditorTabActions({
       let currentTab: EditorTab | null | undefined = getTargetTab();
       if (!currentTab || currentTab.mode === mode) return;
 
+      const origin = document.activeElement;
       currentTab = await flushEditorSnapshot(currentTab, mode === "source");
       if (!currentTab) return;
       if (mode === "rich") {
@@ -161,6 +163,7 @@ export function useEditorTabActions({
       setTabMode(groupId, currentTab.id, mode, {
         reloadRichDocument: !canReuseRichDocument,
       });
+      requestEditorBodyFocus(groupId, currentTab.id, origin);
     },
     [flushEditorSnapshot, getTargetTab, groupId, setTabMode, setTabParseError],
   );
@@ -228,8 +231,10 @@ export function useEditorTabActions({
       return;
     }
 
+    const origin = document.activeElement;
     currentTab = await flushEditorSnapshot(currentTab);
     if (!currentTab) return;
+    requestEditorBodyFocus(groupId, currentTab.id, origin);
     window.electronAPI.createQuickEditorWindow({
       content: currentTab.content,
       ...(currentTab.diskContent !== undefined &&

@@ -9,6 +9,7 @@ import { EditorBridge } from "@/features/editor/components/editor-bridge";
 import { useEditorTabActions } from "@/features/editor/lib/use-editor-tab-actions";
 import { Sidebar } from "@/components/layout/sidebar";
 import { TitleBar } from "@/components/layout/title-bar";
+import { createEditorDraft } from "@/features/editor/lib/editor-body-focus";
 import { useEditorStore } from "@/store/editor.store";
 import { useUIStore } from "@/store/ui.store";
 import { usePanel } from "@/hooks/use-panel";
@@ -110,7 +111,7 @@ function HomePageContent() {
     groupId: activeGroupId,
     onNewTab: () => {
       const state = useEditorStore.getState();
-      state.addTab(state.activeGroupId);
+      createEditorDraft(state.activeGroupId);
     },
     onSplitRight: () => {
       const state = useEditorStore.getState();

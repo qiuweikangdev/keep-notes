@@ -76,6 +76,25 @@ describe("editor tab keyboard interaction", () => {
     HTMLElement.prototype.scrollIntoView = vi.fn();
   });
 
+  it("keeps draft labels distinct and stable across closing, splitting and renaming", () => {
+    const state = useEditorStore.getState();
+    const first = state.addTab("group");
+    const second = state.addTab("group");
+    const third = state.addTab("group");
+    render(<EditorTabBar groupId="group" />);
+    expect(screen.getByRole("tab", { name: "未命名" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "未命名 2" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "未命名 3" })).toBeInTheDocument();
+    act(() => state.removeTab("group", first));
+    expect(screen.getByRole("tab", { name: "未命名 2" })).toBeInTheDocument();
+    act(() => state.addPanelGroup("horizontal", "group", third));
+    const split = useEditorStore.getState().panelGroups[1].tabs[0];
+    expect(split.temporaryTitle).toBeNull();
+    expect(split.untitledLabel).toBe("未命名 3");
+    act(() => state.setTabTemporaryTitle("group", second, "会议"));
+    expect(screen.getByRole("tab", { name: "会议" })).toBeInTheDocument();
+  });
+
   it("moves selection and focus with arrows, Home and End", () => {
     render(<EditorTabBar groupId="group" />);
     const [one, two] = screen.getAllByRole("tab");

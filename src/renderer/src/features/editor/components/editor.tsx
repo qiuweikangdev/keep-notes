@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Plus } from "lucide-react";
+import { createEditorDraft } from "../lib/editor-body-focus";
 import { EditorTabBar } from "./editor-tab-bar";
 import { EditorWorkspace } from "./editor-workspace";
 import { Button } from "@/components/ui/button";
@@ -327,7 +328,7 @@ function EditorPanelGroup({ groupId }: { groupId: string }) {
     .panelGroups.find((item) => item.id === groupId);
   const hasOpenFolder = useTreeStore((state) => state.treeRoot !== null);
   const handleCreateTab = useCallback(() => {
-    useEditorStore.getState().addTab(groupId);
+    createEditorDraft(groupId);
   }, [groupId]);
   const isDragOver = useEditorStore(
     (state) => state.fileDragTargetGroupId === groupId,

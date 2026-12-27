@@ -21,6 +21,7 @@ import {
   measureEditorOperation,
 } from "../lib/editor-performance";
 import type { RichBlockNoteRuntime } from "./blocknote-editor";
+import { registerEditorBody } from "../lib/editor-body-focus";
 import { VirtualRichPreview } from "./virtual-rich-preview";
 
 interface RichDocumentPaneProps {
@@ -236,6 +237,16 @@ export function RichDocumentPane({
     if (isLive && import.meta.env.DEV)
       return editorNavigationPaintCoordinator?.commitPane(paneKey);
   }, [isLive, normalizedPath, paneKey, releaseRegistration, runtime]);
+
+  useLayoutEffect(() => {
+    if (!isLive || loading || !runtime) return;
+    return registerEditorBody(
+      groupId,
+      tabId,
+      "rich",
+      runtime.editor?.domElement,
+    );
+  }, [groupId, isLive, loading, runtime, tabId]);
 
   const handleActivate = useCallback(
     (anchor: RichPreviewAnchor | null) => {

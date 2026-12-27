@@ -59,6 +59,8 @@ export interface EditorTab {
   pendingFilePath: string | null;
   failedFilePath?: string | null;
   temporaryTitle?: string | null;
+  // 自动编号只用于标签显示，不作为另存为的文件名或用户输入的临时标题。
+  untitledLabel?: string;
   /** 当前正文所基于的文件快照，不随输入和撤销提前更新。 */
   diskContent?: string;
   /** 仅用户另存为时改变，用于区分标签复用和浮窗一起切换保存位置。 */
@@ -265,11 +267,27 @@ function areOutlineHeadingsEqual(
 }
 
 // 创建默认标签页
-const createDefaultTab = (filePath?: string | null): EditorTab => {
+const createDefaultTab = (
+  filePath?: string | null,
+  groups?: EditorPanelGroup[],
+): EditorTab => {
   const id = generateId();
+  let label = "未命名";
+  if (!filePath && groups) {
+    // 在创建时分配编号，重排、关闭其他标签或拆分同一草稿都不改变已有编号。
+    const used = new Set(
+      groups
+        .flatMap((group) => group.tabs)
+        .filter((tab) => !tab.filePath && !tab.pendingFilePath)
+        .map((tab) => tab.temporaryTitle || tab.untitledLabel || "未命名"),
+    );
+    let index = 1;
+    while (used.has(label)) label = "未命名 " + ++index;
+  }
   return {
     id,
     documentId: id,
+    ...(label === "未命名" ? {} : { untitledLabel: label }),
     filePath: filePath ?? null,
     pendingFilePath: null,
     temporaryTitle: null,
@@ -363,7 +381,7 @@ export const useEditorStore = create<EditorState>()(
                 // 分屏创建新的视图身份，未命名文档继续共用原来的文档身份。
                 documentId: activeTab.documentId ?? activeTab.id,
               }
-            : createDefaultTab();
+            : createDefaultTab(null, state.panelGroups);
           const newGroup: EditorPanelGroup = {
             id: generateId(),
             tabs: [newTab],
@@ -427,7 +445,7 @@ export const useEditorStore = create<EditorState>()(
 
         // 添加标签页
         addTab: (groupId: string, filePath?: string | null) => {
-          const newTab = createDefaultTab(filePath);
+          const newTab = createDefaultTab(filePath, get().panelGroups);
           set((state) => ({
             panelGroups: state.panelGroups.map((g) =>
               g.id === groupId
@@ -477,7 +495,9 @@ export const useEditorStore = create<EditorState>()(
             !activeTab.isDirty &&
             activeTab.loadStatus !== "loading" &&
             activeTab.content.trim().length === 0;
-          const targetTab = canReuseActiveTab ? activeTab : createDefaultTab();
+          const targetTab = canReuseActiveTab
+            ? activeTab
+            : createDefaultTab(null, state.panelGroups);
           const importedTab: EditorTab = {
             ...targetTab,
             content,

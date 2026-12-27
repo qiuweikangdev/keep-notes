@@ -6,6 +6,7 @@ import {
   editorSaveCoordinator,
   registerEditorChangeFlusher,
 } from "./editor-runtime";
+import { registerEditorBody } from "./editor-body-focus";
 import { closeEditorTab } from "./editor-tab-closing";
 
 function seedTab(filePath: string | null, content: string): void {
@@ -203,6 +204,31 @@ describe("closeEditorTab", () => {
     expect(confirmCloseUntitled).toHaveBeenCalledWith("关闭测试");
     expect(saveAs).not.toHaveBeenCalled();
     expect(useEditorStore.getState().panelGroups[0].tabs).toHaveLength(1);
+  });
+
+  it("returns to the source selection on cancel without selecting the whole draft", async () => {
+    seedTab(null, "abcd");
+    const groupId = useEditorStore.getState().activeGroupId;
+    useEditorStore.getState().setTabMode(groupId, "tab-close", "source");
+    const textarea = document.createElement("textarea");
+    textarea.value = "abcd";
+    textarea.setSelectionRange(1, 3);
+    document.body.append(textarea);
+    const release = registerEditorBody(
+      groupId,
+      "tab-close",
+      "source",
+      textarea,
+    );
+    confirmCloseUntitled.mockResolvedValue("cancel");
+    try {
+      expect(await closeEditorTab(groupId, "tab-close")).toBe(false);
+      expect(textarea).toHaveFocus();
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([1, 3]);
+    } finally {
+      release?.();
+      textarea.remove();
+    }
   });
 
   it("discards an untitled dirty tab without opening Save As", async () => {
