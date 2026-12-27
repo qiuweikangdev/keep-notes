@@ -70,6 +70,18 @@ describe("quick editor collapse IPC", () => {
     expect(quickEditorMocks.getQuickEditorCollapsed).toHaveBeenCalledWith(win);
   });
 
+  it("uses the originating window to flush its linked document", () => {
+    const win = { id: "floating" };
+    const event = { sender: { id: 14 } };
+    const source = { groupId: "g", tabId: "t", filePath: "/notes/shared.md" };
+    utilsMocks.getBrowserWindow.mockReturnValue(win);
+    getHandler(IPC_CHANNELS.QUICK_EDITOR.FLUSH_CONTENT)(event, source);
+    expect(quickEditorMocks.flushQuickEditorContent).toHaveBeenCalledWith(
+      source,
+      win,
+    );
+  });
+
   it("validates booleans before changing collapse state", async () => {
     const win = { id: "quick-editor" };
     const event = { sender: { id: 8 } };

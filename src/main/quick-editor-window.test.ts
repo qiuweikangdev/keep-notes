@@ -1,3 +1,6 @@
+import { promises as fs } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { app } from "electron";
 import { is } from "@electron-toolkit/utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,7 +43,9 @@ const windowMocks = vi.hoisted(() => ({
 const fileMocks = vi.hoisted(() => ({
   readFileContent: vi.fn(),
   saveAsDialog: vi.fn(),
-  writeFileContent: vi.fn(async () => undefined),
+  writeFileContent: vi.fn<typeof import("./document-write").writeDocument>(
+    async () => undefined,
+  ),
 }));
 
 const electronMocks = vi.hoisted(() => {
@@ -123,7 +128,10 @@ const electronMocks = vi.hoisted(() => {
 vi.mock("./window", () => windowMocks);
 vi.mock("./file", () => fileMocks);
 const copy = vi.hoisted(() => vi.fn(async () => "/notes/conflict.md"));
-vi.mock("./document-write", () => ({ keepConflictCopy: copy }));
+vi.mock("./document-write", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./document-write")>()),
+  keepConflictCopy: copy,
+}));
 
 vi.mock("electron", () => ({
   app: {
@@ -772,6 +780,129 @@ describe("quick editor floating window", () => {
     });
   });
 
+  it.each([false, true])(
+    "persists both owners' interleaved snapshots for the same physical file (overlap=%s)",
+    async (overlap) => {
+      const { writeDocument } =
+        await vi.importActual<typeof import("./document-write")>(
+          "./document-write",
+        );
+      const directory = await fs.mkdtemp(
+        join(tmpdir(), "keep-notes-floating-"),
+      );
+      const filePath = join(directory, "shared.md");
+      const source = { groupId: "g", tabId: "t", filePath };
+      const other = {
+        ...windowMocks.mainWindow,
+        webContents: { send: vi.fn() },
+      } as unknown as Electron.BrowserWindow;
+      const base = "# 标题\n\n正文\n";
+      const first = createQuickEditorWindow({ source, content: base });
+      const second = createQuickEditorWindow({ source, content: base }, other);
+      const unsaved = createQuickEditorWindow({
+        source: { ...source, tabId: "pending" },
+        content: base + "尚未写入",
+        diskContent: base,
+      });
+      const unrelated = createQuickEditorWindow({
+        source: { ...source, tabId: "older" },
+        content: "更早的快照",
+      });
+      try {
+        await fs.writeFile(filePath, base);
+        fileMocks.writeFileContent.mockImplementation(writeDocument);
+        // 同一轮事件里先后到达 A、B、A2，A2 只能替换 A 所在会话的待写版本。
+        const title = base.replace("标题", "标题 A");
+        syncQuickEditorContent(
+          { source, baseContent: base, content: title },
+          first,
+        );
+        const peerText = overlap
+          ? base.replace("标题", "标题 B")
+          : base.replace("正文", "正文 B");
+        syncQuickEditorContent(
+          { source, baseContent: base, content: peerText },
+          second,
+        );
+        syncQuickEditorContent(
+          { source, baseContent: title, content: title.replace("A", "A2") },
+          first,
+        );
+        await flushQuickEditorContent(source);
+        const disk = await fs.readFile(filePath, "utf8");
+        const names = await fs.readdir(directory);
+        const channel = IPC_CHANNELS.QUICK_EDITOR.CONTENT_UPDATED;
+        expect(second.webContents.send).toHaveBeenCalledWith(
+          channel,
+          expect.objectContaining({
+            content: disk,
+            diskContent: disk,
+            baseContent: overlap ? title : title.replace("正文", "正文 B"),
+          }),
+        );
+        for (const win of [unsaved, unrelated]) {
+          expect(win.webContents.send).not.toHaveBeenCalledWith(
+            channel,
+            expect.anything(),
+          );
+        }
+        if (overlap) {
+          expect(disk).toBe("# 标题 A2\n\n正文\n");
+          const copyName = names.find((name) => name.includes("冲突副本"));
+          expect(copyName).toBeDefined();
+          expect(await fs.readFile(join(directory, copyName!), "utf8")).toBe(
+            peerText,
+          );
+          expect(other.webContents.send).toHaveBeenCalledWith(
+            IPC_CHANNELS.QUICK_EDITOR.CONTENT_UPDATED,
+            expect.objectContaining({ recovery: true, content: peerText }),
+          );
+        } else {
+          expect(disk).toBe("# 标题 A2\n\n正文 B\n");
+          expect(names).toEqual(["shared.md"]);
+          expect(other.webContents.send).toHaveBeenCalledWith(
+            IPC_CHANNELS.QUICK_EDITOR.SAVE_STATE,
+            expect.objectContaining({
+              savedContent: expect.stringContaining("正文 B"),
+            }),
+          );
+        }
+      } finally {
+        fileMocks.writeFileContent.mockReset();
+        await fs.rm(directory, { force: true, recursive: true });
+      }
+    },
+  );
+
+  it("isolates a failed save from another window editing a separate version of the file", async () => {
+    const source = { groupId: "g", tabId: "a", filePath: "/notes/versions.md" };
+    const other = { ...source, tabId: "b" };
+    const first = createQuickEditorWindow({ source, content: "base" });
+    const second = createQuickEditorWindow({ source: other, content: "base" });
+    fileMocks.writeFileContent.mockRejectedValueOnce(new Error("disk full"));
+    syncQuickEditorContent({ source, content: "first" }, first);
+    await expect(flushQuickEditorContent(source)).rejects.toThrow("disk full");
+    syncQuickEditorContent({ source: other, content: "second" }, second);
+    await flushQuickEditorContent(other, second);
+    const channel = IPC_CHANNELS.QUICK_EDITOR.SAVE_STATE;
+    expect(second.webContents.send).not.toHaveBeenCalledWith(
+      channel,
+      expect.objectContaining({ error: "disk full" }),
+    );
+    expect(first.webContents.send).not.toHaveBeenCalledWith(
+      channel,
+      expect.objectContaining({ error: null }),
+    );
+    fileMocks.saveAsDialog.mockResolvedValueOnce({
+      code: 1,
+      data: { filePath: "/notes/first-recovered.md" },
+    });
+    expect((await saveQuickEditorContent("first", first)).data?.filePath).toBe(
+      "/notes/first-recovered.md",
+    );
+    expect(fileMocks.writeFileContent).toHaveBeenCalledTimes(2);
+  });
+
   it("confirms only the latest completed write to its originating main window", async () => {
     const source = { groupId: "g", tabId: "t", filePath: "/notes/save.md" };
     const other = {
@@ -1026,6 +1157,11 @@ describe("quick editor floating window", () => {
         { content: "original", source },
         windowMocks.mainWindow as unknown as Electron.BrowserWindow,
       );
+      const peer = { ...source, tabId: "peer" };
+      const second = createQuickEditorWindow({
+        content: "original",
+        source: peer,
+      });
       let finishMove!: () => void;
       let enteredMove!: () => void;
       const entered = new Promise<void>((resolve) => {
@@ -1046,9 +1182,17 @@ describe("quick editor floating window", () => {
       const completion = moving.catch(() => {});
       await entered;
       syncQuickEditorContent({ content: "during rename", source }, win);
+      syncQuickEditorContent({ content: "second edit", source: peer }, second);
       expect(fileMocks.writeFileContent).not.toHaveBeenCalled();
+      const flush = flushQuickEditorContent(source, win);
       finishMove();
       await completion;
+      await flush;
+      expect(fileMocks.writeFileContent).toHaveBeenCalledWith(
+        success ? "/notes/new.md" : "/notes/old.md",
+        "second edit",
+        "original",
+      );
       expect(fileMocks.writeFileContent).toHaveBeenCalledWith(
         success ? "/notes/new.md" : "/notes/old.md",
         "during rename",

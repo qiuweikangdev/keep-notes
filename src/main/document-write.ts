@@ -5,6 +5,14 @@ import { mergeDocumentEdits } from "../shared/document-merge";
 import type { DocumentWriteResult } from "../shared/types";
 
 const writes = new Map<string, Promise<unknown>>();
+type CommitListener = (path: string, before: string, saved: string) => void;
+const commitListeners = new Set<CommitListener>();
+
+// 仅在主进程通知已确认的磁盘变更，避免把整份旧文件通过 IPC 往返传递。
+export function onDocumentCommitted(listener: CommitListener) {
+  commitListeners.add(listener);
+  return () => commitListeners.delete(listener);
+}
 
 // 同一文件的检查与替换必须串行，避免两个窗口同时读到同一个旧版本。
 function enqueue<T>(key: string, run: () => Promise<T>): Promise<T> {
@@ -101,6 +109,14 @@ async function checkedWrite(
         }
       } finally {
         if (!replaced) await fs.rm(temporary, { force: true });
+      }
+      for (const notify of commitListeners) {
+        try {
+          notify(path, disk, merged);
+        } catch {
+          // 窗口在通知期间退出不能让已完成的文件写入变成失败或重试。
+          console.warn("文档已保存，未能通知关联窗口。");
+        }
       }
     }
     if (merged !== content) return { content: merged };

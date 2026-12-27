@@ -70,7 +70,8 @@ export function registerQuickEditorIpc(): void {
 
   ipcMain.handle(
     IPC_CHANNELS.QUICK_EDITOR.FLUSH_CONTENT,
-    (_, source: unknown) => flushQuickEditorContent(source),
+    (event, source: unknown) =>
+      flushQuickEditorContent(source, getBrowserWindow(event)),
   );
 
   ipcMain.on(IPC_CHANNELS.QUICK_EDITOR.CLOSE_WINDOW, (event) => {

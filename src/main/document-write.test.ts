@@ -2,7 +2,11 @@ import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { writeDocument, keepConflictCopy } from "./document-write";
+import {
+  writeDocument,
+  keepConflictCopy,
+  onDocumentCommitted,
+} from "./document-write";
 
 describe("checked document writes", () => {
   let directory: string;
@@ -30,6 +34,27 @@ describe("checked document writes", () => {
     expect(await fs.readFile(path, "utf8")).toBe(both);
     expect((await fs.stat(path)).mode).toBe(mode);
     expect(await fs.readdir(directory)).toEqual(["note.md"]);
+  });
+
+  it("only notifies observers about replaced contents, with the actual previous disk version", async () => {
+    const external = original.replace("1", "13");
+    const local = original.replace("标题", "标题 A");
+    const merged = external.replace("标题", "标题 A");
+    const events: string[][] = [];
+    const unsubscribe = onDocumentCommitted((...event) => events.push(event));
+    try {
+      await writeDocument(path, original, original);
+      await fs.writeFile(path, external);
+      await writeDocument(path, original.replace("1", "12"), original);
+      expect(events).toHaveLength(0);
+      await writeDocument(path, local, original);
+      expect(await fs.readFile(path, "utf8")).toBe(merged);
+      expect(events).toEqual([[path, external, merged]]);
+    } finally {
+      unsubscribe();
+    }
+    await writeDocument(path, "next", merged);
+    expect(events).toHaveLength(1);
   });
 
   it("does not change the original inode for a clean or obsolete save", async () => {
