@@ -32,6 +32,7 @@ export function completeFileTransition(
     failedFilePath: null,
     pendingFilePath: null,
     content,
+    diskContent: content,
     wordCount: content.length,
     loadStatus: "ready",
     saveStatus: "clean",

@@ -248,6 +248,7 @@ describe("closeEditorTab", () => {
     expect(writeFile).toHaveBeenLastCalledWith(
       "C:/notes/saved-draft.md",
       "During Save As",
+      "Before",
     );
     expect(useEditorStore.getState().panelGroups[0].tabs).toHaveLength(0);
   });

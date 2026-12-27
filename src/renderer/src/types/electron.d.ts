@@ -1,5 +1,6 @@
 import type {
   ApiResponse,
+  DocumentWriteResult,
   GitConfig,
   TreeInfo,
   TreeNode,
@@ -65,7 +66,11 @@ export interface ElectronAPI {
   onMenuAction: (callback: (action: string) => void) => () => void;
   getPathForFile: (file: File) => string;
   readFile: (filePath: string) => Promise<string>;
-  writeFile: (filePath: string, content: string) => Promise<void>;
+  writeFile: (
+    filePath: string,
+    content: string,
+    baseContent?: string,
+  ) => Promise<DocumentWriteResult | void>;
   loadImageAsDataUrl: (source: string) => Promise<string | null>;
   saveImageAttachment: (
     input: SaveImageAttachmentInput,

@@ -194,7 +194,14 @@ export interface SaveImageAttachmentResult {
   url: string;
 }
 
+/** 仅当磁盘版本产生分歧时返回实际保存的正文，普通写入不回传整篇文本。 */
+export interface DocumentWriteResult {
+  content: string;
+  conflictPath?: string;
+}
+
 export interface CloseSaveSnapshot {
+  baseContent?: string;
   groupId: string;
   tabId: string;
   content: string;

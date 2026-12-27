@@ -324,6 +324,7 @@ vi.mock("@/store/editor.store", () => ({
         setDirty: vi.fn(),
       }),
       subscribe: appMocks.subscribe,
+      setState: vi.fn(),
     },
   ),
 }));

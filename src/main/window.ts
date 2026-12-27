@@ -4,6 +4,7 @@ import process from "node:process";
 import { BrowserWindow, app, shell, dialog } from "electron";
 import { is } from "@electron-toolkit/utils";
 import icon from "../../resources/icon.png?asset";
+import { writeDocument } from "./document-write";
 import { registerWindowShortcuts } from "./shortcuts";
 import { getCachedDirtyState } from "./ipc/editor.ipc";
 import { MAC_TRAFFIC_LIGHT_POSITION } from "../shared/title-bar";
@@ -277,6 +278,8 @@ function isCloseSaveSnapshot(value: unknown): value is CloseSaveSnapshot {
     typeof snapshot.groupId === "string" &&
     typeof snapshot.tabId === "string" &&
     typeof snapshot.content === "string" &&
+    (snapshot.baseContent === undefined ||
+      typeof snapshot.baseContent === "string") &&
     (typeof snapshot.filePath === "string" || snapshot.filePath === null) &&
     (snapshot.defaultFileName === undefined ||
       (typeof snapshot.defaultFileName === "string" &&
@@ -382,7 +385,23 @@ export async function saveAndClose(
         savedPath = saveResult.filePath;
       }
 
-      await fs.promises.writeFile(savedPath, snapshot.content, "utf-8");
+      if (snapshot.filePath && snapshot.baseContent !== undefined) {
+        const result = await writeDocument(
+          savedPath,
+          snapshot.content,
+          snapshot.baseContent,
+        );
+        if (result?.conflictPath) {
+          await dialog.showMessageBox(win, {
+            type: "warning",
+            buttons: ["确定"],
+            message: "原文件已变更，本地版本已保存为冲突副本。",
+            detail: result.conflictPath,
+          });
+        }
+      } else {
+        await fs.promises.writeFile(savedPath, snapshot.content, "utf-8");
+      }
       if (win.isDestroyed()) return;
       await onSaved?.(savedPath, snapshot.content);
       if (win.isDestroyed()) return;

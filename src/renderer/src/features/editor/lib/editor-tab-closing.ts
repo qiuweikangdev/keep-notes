@@ -57,7 +57,9 @@ async function performCloseEditorTab(
       if (!saved || !matchesTarget(saved)) return !saved;
       path = result.data.filePath;
       savedContent = snapshot.content;
-      useEditorStore.getState().setTabFilePath(groupId, tabId, path);
+      useEditorStore
+        .getState()
+        .setTabFilePath(groupId, tabId, path, savedContent);
     }
 
     if (path) {

@@ -49,8 +49,10 @@ export function registerFileIpc(): void {
 
   ipcMain.handle(
     IPC_CHANNELS.FILE.WRITE,
-    async (_, filePath: string, content: string) => {
-      return writeFileContent(filePath, content);
+    async (_, filePath: string, content: string, baseContent?: string) => {
+      if (baseContent !== undefined && typeof baseContent !== "string")
+        throw new Error("无效的文件版本");
+      return writeFileContent(filePath, content, baseContent);
     },
   );
 

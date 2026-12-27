@@ -1,12 +1,26 @@
+import type { DocumentWriteResult } from "@shared/types";
+
 export type EditorSaveState = "dirty" | "saving" | "clean" | "error";
 
-interface EditorSaveCoordinatorOptions {
+export interface EditorSaveCoordinatorOptions {
   delayMs: number;
-  write: (path: string, content: string) => Promise<void>;
+  getBaseContent?: (path: string) => string | undefined;
+  write: (
+    path: string,
+    content: string,
+    baseContent?: string,
+  ) => Promise<DocumentWriteResult | void>;
+  onCommitted?: (
+    path: string,
+    snapshot: string,
+    result: DocumentWriteResult | void,
+    latest: boolean,
+  ) => void;
   onStateChange?: (path: string, state: EditorSaveState, error?: Error) => void;
 }
 
 interface PendingSave {
+  baseContent?: string;
   content: string;
   revision: number;
   timer: ReturnType<typeof setTimeout> | null;
@@ -38,6 +52,8 @@ export class EditorSaveCoordinator {
     }
 
     const pending: PendingSave = current ?? {
+      // 切到其他文件后标签可能已释放，队列仍持有第一次输入所基于的内容。
+      baseContent: this.options.getBaseContent?.(path),
       content,
       revision,
       timer: null,
@@ -60,6 +76,10 @@ export class EditorSaveCoordinator {
 
   hasPending(path: string): boolean {
     return this.pending.has(path);
+  }
+
+  getBaseContent(path: string) {
+    return this.pending.get(path)?.baseContent;
   }
 
   getPendingContent(path: string): string | null {
@@ -162,11 +182,32 @@ export class EditorSaveCoordinator {
     this.rememberOwnWrite(path, snapshot.content);
 
     try {
-      await this.options.write(path, snapshot.content);
-
+      const result =
+        pending.baseContent === undefined
+          ? await this.options.write(path, snapshot.content)
+          : await this.options.write(
+              path,
+              snapshot.content,
+              pending.baseContent,
+            );
+      if (result && result.content !== snapshot.content) {
+        this.forgetOwnWrite(path, snapshot.content);
+        this.rememberOwnWrite(path, result.content);
+      }
       const current = this.pending.get(path);
+      const latest =
+        current === pending && current.revision === snapshot.revision;
+      // 写入途中又有输入时，下一版从本次本地提交继续合并，不能把未接收的远端修改当作删除。
+      if (
+        current === pending &&
+        current.baseContent !== undefined &&
+        !result?.conflictPath
+      )
+        current.baseContent = snapshot.content;
+      this.options.onCommitted?.(path, snapshot.content, result, latest);
       // 只有落盘版本仍是最新版本时才能清空，防止慢写入吞掉后续编辑。
       if (
+        this.pending.get(path) === pending &&
         current === pending &&
         current.revision === snapshot.revision &&
         current.content === snapshot.content

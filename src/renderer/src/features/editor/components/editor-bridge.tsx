@@ -54,6 +54,9 @@ export function selectNextDirtyEditor(
     tabId: target.tab.id,
     content: target.tab.content,
     filePath: target.tab.filePath,
+    ...(!target.tab.filePath || target.tab.diskContent === undefined
+      ? {}
+      : { baseContent: target.tab.diskContent }),
   };
 }
 
@@ -117,7 +120,15 @@ export function EditorBridge() {
         const state = useEditorStore.getState();
         const snapshot = selectNextDirtyEditor(state);
         if (!snapshot) {
-          return backgroundEditorSaveCoordinator.getNextCloseSnapshot();
+          const background =
+            await backgroundEditorSaveCoordinator.getNextCloseSnapshot();
+          if (background?.filePath) {
+            const base = editorSaveCoordinator.getBaseContent(
+              background.filePath,
+            );
+            if (base !== undefined) background.baseContent = base;
+          }
+          return background;
         }
 
         // 关闭保存前激活目标标签，并从实时富文本树刷新 Markdown，不能返回延迟的 store 快照。
@@ -197,7 +208,11 @@ export function EditorBridge() {
                   return {
                     ...tab,
                     ...(filePath
-                      ? { filePath, pendingFilePath: null }
+                      ? {
+                          filePath,
+                          pendingFilePath: null,
+                          diskContent: savedContent,
+                        }
                       : undefined),
                     isDirty,
                     saveStatus: isDirty ? "dirty" : "clean",

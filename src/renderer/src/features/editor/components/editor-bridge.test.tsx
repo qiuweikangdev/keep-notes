@@ -270,6 +270,7 @@ describe("EditorBridge close protection", () => {
       tabId: "tab-draft",
       content: 'new "draft"\nline',
       filePath: "/notes/draft.md",
+      baseContent: "draft",
     });
     expect(updateDirtyState).toHaveBeenLastCalledWith(true);
   });

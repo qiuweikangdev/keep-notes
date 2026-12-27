@@ -3,6 +3,7 @@ import type { IpcRendererEvent } from "electron";
 import { IPC_CHANNELS } from "../../shared/constants";
 import type {
   ApiResponse,
+  DocumentWriteResult,
   ExternalOpenApp,
   ExternalOpenAppId,
   SaveImageAttachmentInput,
@@ -22,8 +23,17 @@ export const fileApi = {
     return ipcRenderer.invoke(IPC_CHANNELS.FILE.READ, filePath);
   },
 
-  writeFile: (filePath: string, content: string): Promise<void> => {
-    return ipcRenderer.invoke(IPC_CHANNELS.FILE.WRITE, filePath, content);
+  writeFile: (
+    filePath: string,
+    content: string,
+    baseContent?: string,
+  ): Promise<DocumentWriteResult | void> => {
+    return ipcRenderer.invoke(
+      IPC_CHANNELS.FILE.WRITE,
+      filePath,
+      content,
+      baseContent,
+    );
   },
 
   loadImageAsDataUrl: (source: string): Promise<string | null> => {

@@ -453,6 +453,7 @@ export function useElectron() {
               richDocumentSessionManager.retainBackground(previousPath, tabId);
             backgroundEditorSaveCoordinator.track({
               path: previousPath,
+              baseContent: activeTab.diskContent,
               flush: async () => {
                 await richDocumentSessionManager.serializePendingChange(
                   previousPath,

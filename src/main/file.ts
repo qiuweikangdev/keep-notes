@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path, { basename } from "node:path";
+import { writeDocument } from "./document-write";
 import { fileURLToPath } from "node:url";
 import { clipboard, dialog, net, shell } from "electron";
 import {
@@ -157,15 +158,7 @@ export async function readFileContent(filePath: string) {
   }
 }
 
-export async function writeFileContent(filePath: string, content: string) {
-  try {
-    await fs.promises.writeFile(filePath, content, "utf-8");
-  } catch (error) {
-    console.error("Error while writing file:", error);
-    // 保存状态由渲染进程统一管理，因此写盘异常必须继续向上抛出。
-    throw error;
-  }
-}
+export { writeDocument as writeFileContent };
 
 function getImageMimeFromPath(sourcePath: string) {
   return IMAGE_MIME_BY_EXTENSION.get(path.extname(sourcePath).toLowerCase());
@@ -404,7 +397,7 @@ export async function saveAsDialog(
     });
 
     if (!result.canceled && result.filePath) {
-      await fs.promises.writeFile(result.filePath, content, "utf-8");
+      await writeDocument(result.filePath, content);
       return {
         code: CodeResult.Success,
         data: { filePath: result.filePath },

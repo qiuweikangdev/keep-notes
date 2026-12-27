@@ -30,6 +30,7 @@ function setActiveEditorTab(
   const nextTab: EditorTab = {
     ...tab,
     filePath,
+    diskContent: filePath ? content : undefined,
     temporaryTitle,
     content,
     isDirty: true,
@@ -124,6 +125,7 @@ describe("useKeyboardShortcuts save action", () => {
       expect(writeFile).toHaveBeenCalledWith(
         "/notes/existing.md",
         "# Existing",
+        "# Existing",
       );
     });
     expect(saveAs).not.toHaveBeenCalled();
@@ -153,7 +155,7 @@ describe("useKeyboardShortcuts save action", () => {
       render(<KeyboardShortcutsHarness />);
       fireEvent.keyDown(window, { key: "s", metaKey: true });
       await waitFor(() =>
-        expect(writeFile).toHaveBeenCalledWith(path, "# Rich edit"),
+        expect(writeFile).toHaveBeenCalledWith(path, "# Rich edit", "# Before"),
       );
     } finally {
       unregister();
@@ -176,7 +178,11 @@ describe("useKeyboardShortcuts save action", () => {
       render(<KeyboardShortcutsHarness />);
       fireEvent.keyDown(window, { key: "s", metaKey: true });
       await waitFor(() => expect(writeFile).toHaveBeenCalledOnce());
-      expect(writeFile).toHaveBeenCalledWith("/notes/original.md", "# Updated");
+      expect(writeFile).toHaveBeenCalledWith(
+        "/notes/original.md",
+        "# Updated",
+        "# Before",
+      );
       expect(useEditorStore.getState().panelGroups[0].tabs[1].isDirty).toBe(
         true,
       );
@@ -258,7 +264,11 @@ describe("useKeyboardShortcuts save action", () => {
 
     fireEvent.keyDown(window, { key: "s", metaKey: true });
     await waitFor(() => {
-      expect(writeFile).toHaveBeenCalledWith("/notes/new.md", "# Untitled");
+      expect(writeFile).toHaveBeenCalledWith(
+        "/notes/new.md",
+        "# Untitled",
+        "# Untitled",
+      );
     });
     expect(saveAs).toHaveBeenCalledTimes(1);
   });
@@ -284,6 +294,7 @@ describe("useKeyboardShortcuts save action", () => {
       expect(writeFile).toHaveBeenCalledWith(
         "/notes/close-shortcut.md",
         "# Latest",
+        "# Latest",
       );
       expect(useEditorStore.getState().panelGroups[0].tabs).toHaveLength(0);
     });
@@ -298,6 +309,7 @@ describe("useKeyboardShortcuts save action", () => {
     await waitFor(() => {
       expect(writeFile).toHaveBeenCalledWith(
         "/notes/close-shortcut.md",
+        "# Menu latest",
         "# Menu latest",
       );
       expect(useEditorStore.getState().panelGroups[0].tabs).toHaveLength(0);

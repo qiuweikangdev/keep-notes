@@ -2,6 +2,7 @@ import type { CloseSaveSnapshot } from "@shared/types";
 import { normalizeRichDocumentPath } from "./rich-document-surface-registry";
 
 export interface BackgroundEditorSaveInput {
+  baseContent?: string;
   path: string;
   flush: () => Promise<boolean>;
   getContent: () => string | null;
@@ -9,6 +10,7 @@ export interface BackgroundEditorSaveInput {
 }
 
 interface BackgroundEditorSave {
+  baseContent?: string;
   key: string;
   path: string;
   flush: () => Promise<boolean>;
@@ -35,6 +37,7 @@ export class EditorBackgroundSaveCoordinator {
     this.records.set(key, {
       key,
       path: input.path,
+      baseContent: input.baseContent,
       flush: input.flush,
       getContent: input.getContent,
       releases: [input.release],
@@ -45,6 +48,10 @@ export class EditorBackgroundSaveCoordinator {
 
   getPendingPaths(): string[] {
     return [...this.records.values()].map((record) => record.path);
+  }
+
+  getBaseContent(path: string): string | undefined {
+    return this.records.get(normalizeRichDocumentPath(path))?.baseContent;
   }
 
   hasPending(path?: string): boolean {

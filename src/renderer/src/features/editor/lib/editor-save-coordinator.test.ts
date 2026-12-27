@@ -73,6 +73,37 @@ describe("EditorSaveCoordinator", () => {
     expect(coordinator.hasPending("a.md")).toBe(false);
   });
 
+  it("advances the base only after the first save completes, even after hiding the tab", async () => {
+    let base: string | undefined = "before";
+    let finish!: () => void;
+    const write = vi
+      .fn()
+      .mockResolvedValue(undefined)
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+    const coordinator = new EditorSaveCoordinator({
+      delayMs: 800,
+      write,
+      getBaseContent: () => base,
+    });
+    coordinator.schedule("a.md", "first");
+    base = undefined;
+    const first = coordinator.flush("a.md");
+    coordinator.schedule("a.md", "second");
+    expect(coordinator.getBaseContent("a.md")).toBe("before");
+    finish();
+    await first;
+    await coordinator.flush("a.md");
+    expect(write.mock.calls).toEqual([
+      ["a.md", "first", "before"],
+      ["a.md", "second", "first"],
+    ]);
+  });
+
   it("recognizes matching filesystem events during the recent-write window", async () => {
     const coordinator = new EditorSaveCoordinator({
       delayMs: 800,

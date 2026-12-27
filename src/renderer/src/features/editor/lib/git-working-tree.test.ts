@@ -65,7 +65,11 @@ describe("flushGitWorkingTree", () => {
     try {
       saves.schedule("/notes/b.md", "untouched");
       expect(await flushGitWorkingTree("/notes", ["a.md"])).toBe(true);
-      expect(writeFile).toHaveBeenCalledExactlyOnceWith(path, "latest");
+      expect(writeFile).toHaveBeenCalledExactlyOnceWith(
+        path,
+        "latest",
+        "before",
+      );
       expect(saves.hasPending("/notes/b.md")).toBe(true);
     } finally {
       release();

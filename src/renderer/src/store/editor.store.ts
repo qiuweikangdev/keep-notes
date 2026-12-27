@@ -59,6 +59,8 @@ export interface EditorTab {
   pendingFilePath: string | null;
   failedFilePath?: string | null;
   temporaryTitle?: string | null;
+  /** 当前正文所基于的文件快照，不随输入和撤销提前更新。 */
+  diskContent?: string;
   content: string;
   wordCount: number;
   isDirty: boolean;
@@ -131,7 +133,12 @@ export interface EditorState {
 
   // 标签页内容操作
   setTabContent: (groupId: string, tabId: string, content: string) => void;
-  setTabFilePath: (groupId: string, tabId: string, path: string | null) => void;
+  setTabFilePath: (
+    groupId: string,
+    tabId: string,
+    path: string | null,
+    savedContent?: string,
+  ) => void;
   setTabTemporaryTitle: (
     groupId: string,
     tabId: string,
@@ -640,6 +647,7 @@ export const useEditorStore = create<EditorState>()(
           groupId: string,
           tabId: string,
           path: string | null,
+          savedContent?: string,
         ) => {
           set((state) => {
             const target = state.panelGroups
@@ -668,7 +676,17 @@ export const useEditorStore = create<EditorState>()(
                     filePath: path,
                     pendingFilePath: null,
                     temporaryTitle: path ? null : tab.temporaryTitle,
-                    isDirty: false,
+                    diskContent: path
+                      ? (savedContent ?? tab.content)
+                      : undefined,
+                    saveStatus:
+                      savedContent !== undefined && savedContent !== tab.content
+                        ? ("dirty" as const)
+                        : ("clean" as const),
+                    errorMessage: null,
+                    isDirty:
+                      savedContent !== undefined &&
+                      savedContent !== tab.content,
                   };
                 });
                 return groupChanged ? { ...group, tabs } : group;
@@ -1062,6 +1080,7 @@ export const useEditorStore = create<EditorState>()(
                 return {
                   ...tab,
                   content,
+                  diskContent: content,
                   wordCount: content.length,
                   reloadKey,
                 };
@@ -1087,6 +1106,7 @@ export const useEditorStore = create<EditorState>()(
                             filePath: null,
                             pendingFilePath: null,
                             temporaryTitle: null,
+                            diskContent: undefined,
                             wordCount: 0,
                             isDirty: false,
                             mode: "rich",
