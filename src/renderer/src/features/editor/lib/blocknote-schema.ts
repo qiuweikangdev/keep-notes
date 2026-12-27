@@ -329,7 +329,7 @@ function collectInlineCodeMarkerReplacements(
   const visited = new Set<number>();
   const collect = (node: ProseMirrorNode, pos: number) => {
     if (node.type.spec.code) return false;
-    if (!node.isText || !node.text) return true;
+    if (!node.isText || !node.text?.includes("`")) return true;
     if (visited.has(pos)) return false;
     visited.add(pos);
     if (node.marks.some((mark) => mark.type === codeMark)) return true;
@@ -410,16 +410,22 @@ function createInlineCodeMarkerNormalizationTransaction(
   return tr.docChanged ? tr.setMeta(INLINE_CODE_NORMALIZER_META, true) : null;
 }
 
+// ProseMirror 文档不可变。切换窗格只改变选区时复用上次检查，编辑后的新根节点仍会重新扫描。
+const normalizedInlineCodeDocuments = new WeakSet<ProseMirrorNode>();
+
 export function normalizeInlineCodeMarkers(editor: {
   prosemirrorView: EditorView;
 }) {
   const view = editor.prosemirrorView;
+  const { doc } = view.state;
+  if (normalizedInlineCodeDocuments.has(doc)) return;
   const replacements = collectInlineCodeMarkerReplacements(view.state);
   const transaction = createInlineCodeMarkerNormalizationTransaction(
     view.state,
     replacements,
   );
   if (transaction) view.dispatch(transaction);
+  else normalizedInlineCodeDocuments.add(doc);
 }
 
 const inlineCodeNormalizerExtension = createExtension({

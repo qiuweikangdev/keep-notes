@@ -96,22 +96,25 @@ describe("editor viewport", () => {
       topCodeLineOffset: -4,
     };
 
+    const readLive = vi.fn(() => live);
     expect(
       chooseCapturedEditorViewport({
-        live,
+        readLive,
         now: 150,
         pending,
         suppressUntil: 250,
       }),
     ).toEqual(pending);
+    expect(readLive).not.toHaveBeenCalled();
     expect(
       chooseCapturedEditorViewport({
-        live,
+        readLive,
         now: 251,
         pending,
         suppressUntil: 250,
       }),
     ).toEqual(live);
+    expect(readLive).toHaveBeenCalledOnce();
   });
 
   it("scrolls a target block by updating the editor scroll container", () => {

@@ -212,6 +212,63 @@ describe("RichPreviewCache", () => {
     expect(listener).toHaveBeenCalledOnce();
   });
 
+  it.each([true, false])(
+    "finds partially visible top-level blocks without hit testing (trailing widget %s)",
+    (trailing) => {
+      const source = BlockNoteEditor.create({
+        initialContent: Array.from({ length: 128 }, (_, index) => ({
+          id: `item-${index}`,
+          content: `text-${index}`,
+        })),
+      });
+      const cache = new RichPreviewCache(source);
+      cache.seed(source.document);
+      const surface = document.createElement("div");
+      surface.innerHTML =
+        '<div class="bn-editor"><div class="bn-block-group"></div></div>';
+      const group = surface.querySelector(".bn-block-group")!;
+      const measure = vi.fn();
+      for (const [index, { id }] of source.document.entries()) {
+        const block = document.createElement("div");
+        block.className = "bn-block-outer";
+        block.dataset.id = id;
+        if (index === 89) {
+          block.innerHTML =
+            '<div class="bn-block-outer" data-id="child">nested text</div>';
+        }
+        block.getBoundingClientRect = () => {
+          measure();
+          return new DOMRect(0, index * 40, 300, 40);
+        };
+        group.append(block);
+      }
+      if (trailing) {
+        group.insertAdjacentHTML(
+          "beforeend",
+          '<div class="bn-trailing-block ProseMirror-widget"></div>',
+        );
+      }
+      surface.getBoundingClientRect = () =>
+        new DOMRect(0, 89 * 40 + 39, 300, 43);
+      const hit = vi.fn(() => []);
+      Object.defineProperty(document, "elementsFromPoint", {
+        configurable: true,
+        value: hit,
+      });
+
+      cache.captureVisualSnapshot(surface);
+
+      expect(hit).not.toHaveBeenCalled();
+      expect(measure.mock.calls.length).toBeLessThan(14);
+      expect(cache.getBlockSnapshot("item-88")).toBeNull();
+      expect(cache.getBlockSnapshot("item-89")?.html).toContain("nested text");
+      expect(cache.getBlockSnapshot("item-90")?.html).toContain("item-90");
+      expect(cache.getBlockSnapshot("item-91")?.html).toContain("item-91");
+      expect(cache.getBlockSnapshot("item-92")).toBeNull();
+      cache.destroy();
+    },
+  );
+
   it("preserves the outer wrapper required by heading styles during hit testing", () => {
     const { cache } = createHarness();
     const initialHtml = cache.getBlockSnapshot("block-a")?.html ?? "";
@@ -228,7 +285,10 @@ describe("RichPreviewCache", () => {
     liveBlockContent!.innerHTML = '<h1 class="bn-inline-content">alpha</h1>';
 
     const liveSurface = document.createElement("div");
-    liveSurface.append(liveBlockOuter!);
+    // 模拟结构尚未同步的分栏，命中测试应从内层节点回到外层。
+    liveSurface.innerHTML =
+      '<div class="bn-editor"><div class="bn-block-group"></div></div>';
+    liveSurface.querySelector(".bn-block-group")!.append(liveBlockOuter!);
     vi.spyOn(liveSurface, "getBoundingClientRect").mockReturnValue({
       bottom: 32,
       height: 32,

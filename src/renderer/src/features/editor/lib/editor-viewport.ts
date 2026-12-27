@@ -47,7 +47,7 @@ interface RestoredScrollTopOptions {
 }
 
 interface CapturedEditorViewportOptions {
-  live: EditorViewportSnapshot;
+  readLive: () => EditorViewportSnapshot;
   now: number;
   pending: EditorViewportSnapshot | null;
   suppressUntil: number;
@@ -90,12 +90,13 @@ export function readEditorScrollTop(element: EditorScrollHost | null): number {
 }
 
 export function chooseCapturedEditorViewport({
-  live,
+  readLive,
   now,
   pending,
   suppressUntil,
 }: CapturedEditorViewportOptions): EditorViewportSnapshot {
-  const source = pending && now <= suppressUntil ? pending : live;
+  // 恢复期间只使用目标锚点，避免测量仍在滚动的旧视口并触发同步布局。
+  const source = pending && now <= suppressUntil ? pending : readLive();
   return { ...source };
 }
 

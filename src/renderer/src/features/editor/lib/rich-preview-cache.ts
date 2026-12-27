@@ -72,6 +72,55 @@ function isVisibleInSurface(block: HTMLElement, surfaceRect: DOMRect): boolean {
   );
 }
 
+// 顶层块按文档顺序纵向排列。只读二分定位用到的边界和可见块，嵌套列表、长代码整块复制。
+// 拖拽占位、结构事务尚未发布或布局无效时，仍按视口命中，避免复制错误的节点。
+function readVisibleTopLevelBlocks(
+  surface: HTMLElement,
+  bounds: DOMRect,
+  order: readonly string[],
+): Map<string, HTMLElement> | null {
+  if (bounds.height <= 0 || bounds.width <= 0) return null;
+  const children = surface.querySelector(
+    ".bn-editor > .bn-block-group",
+  )?.children;
+  if (!children) return null;
+  // BlockNote 在非空文档末尾插入的输入占位不属于正文，也没有块 ID。
+  const trailing = children
+    .item(order.length)
+    ?.matches(".bn-trailing-block.ProseMirror-widget");
+  if (children.length !== order.length + (trailing ? 1 : 0)) return null;
+
+  const read = (index: number) => {
+    const block = children.item(index);
+    if (
+      !(block instanceof HTMLElement) ||
+      !block.classList.contains("bn-block-outer") ||
+      block.dataset.id !== order[index]
+    )
+      return null;
+    const rect = block.getBoundingClientRect();
+    return rect.height > 0 ? { block, rect } : null;
+  };
+
+  let start = 0;
+  let end = order.length;
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2);
+    const item = read(middle);
+    if (!item) return null;
+    if (item.rect.bottom <= bounds.top) start = middle + 1;
+    else end = middle;
+  }
+  const visible = new Map<string, HTMLElement>();
+  for (let index = start; index < order.length; index += 1) {
+    const item = read(index);
+    if (!item) return null;
+    if (item.rect.top >= bounds.bottom) break;
+    visible.set(order[index], item.block);
+  }
+  return visible;
+}
+
 function clonePreviewBlock(block: HTMLElement): HTMLElement {
   const clone = block.cloneNode(true) as HTMLElement;
   markPreviewCodeLines(block, clone);
@@ -237,10 +286,13 @@ export class RichPreviewCache<
     const changedIds: string[] = [];
     const snapshotIds = this.orderIds;
     const surfaceRect = surface.getBoundingClientRect();
-    const visibleLiveBlocks = new Map<string, HTMLElement>();
-    // 浏览器按视口命中块，避免对全文节点逐一读取布局；无命中 API 的测试环境保留扫描兜底。
+    const ordered = this.pendingStructureChanged
+      ? null
+      : readVisibleTopLevelBlocks(surface, surfaceRect, this.snapshot.order);
+    const visibleLiveBlocks = ordered ?? new Map<string, HTMLElement>();
     const ownerDocument = surface.ownerDocument;
     if (
+      !ordered &&
       typeof ownerDocument.elementsFromPoint === "function" &&
       surfaceRect.width > 0 &&
       surfaceRect.height > 0
@@ -255,7 +307,7 @@ export class RichPreviewCache<
         const id = block?.dataset.id;
         if (block && id) visibleLiveBlocks.set(id, block);
       }
-    } else {
+    } else if (!ordered) {
       for (const liveBlock of surface.querySelectorAll<HTMLElement>(
         ".bn-block-outer[data-id]",
       )) {

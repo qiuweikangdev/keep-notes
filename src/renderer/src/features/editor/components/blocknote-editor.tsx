@@ -3453,7 +3453,10 @@ function MountedBlockNoteEditor({
   const readViewState = useCallback(() => {
     const selection = editor.prosemirrorView.state.selection;
     const anchor = readEditorSelectionPoint(editor, selection.anchor);
-    const head = readEditorSelectionPoint(editor, selection.head);
+    const head =
+      selection.head === selection.anchor
+        ? anchor
+        : readEditorSelectionPoint(editor, selection.head);
     const richSelection: RichPaneSelection | null =
       anchor && head
         ? {
@@ -3463,20 +3466,25 @@ function MountedBlockNoteEditor({
             headOffset: head.textOffset,
           }
         : null;
-    const scrollContainer = scrollContainerRef.current;
-    const viewportAnchor = scrollContainer
-      ? readLiveEditorViewportAnchor(scrollContainer, editor.domElement ?? null)
-      : {
-          topBlockId: null,
-          topBlockOffset: 0,
-          topBlockRatio: null,
-          topCodeLine: null,
-          topCodeLineOffset: 0,
-        };
     const viewport = chooseCapturedEditorViewport({
-      live: {
-        scrollTop: readEditorScrollTop(scrollContainerRef.current),
-        ...viewportAnchor,
+      readLive: () => {
+        const scrollContainer = scrollContainerRef.current;
+        const viewportAnchor = scrollContainer
+          ? readLiveEditorViewportAnchor(
+              scrollContainer,
+              editor.domElement ?? null,
+            )
+          : {
+              topBlockId: null,
+              topBlockOffset: 0,
+              topBlockRatio: null,
+              topCodeLine: null,
+              topCodeLineOffset: 0,
+            };
+        return {
+          scrollTop: readEditorScrollTop(scrollContainer),
+          ...viewportAnchor,
+        };
       },
       now: performance.now(),
       pending: pendingViewportRestoreRef.current,

@@ -2224,6 +2224,27 @@ describe("editor BlockNote schema", () => {
     },
   );
 
+  it("only rechecks inline markers when the document changes between pane restores", () => {
+    setupMatchMedia();
+    const editor = CoreEditorFactory.create({
+      schema: editorSchema,
+      initialContent: [{ type: "paragraph", content: "plain text" }],
+    });
+    render(createElement(BlockNoteView, { editor }));
+    const view = editor.prosemirrorView;
+    const first = vi.spyOn(view.state.doc, "descendants");
+    normalizeInlineCodeMarkers(editor);
+    normalizeInlineCodeMarkers(editor);
+    expect(first).toHaveBeenCalledOnce();
+    first.mockRestore();
+
+    view.dispatch(view.state.tr.insertText("more "));
+    const next = vi.spyOn(view.state.doc, "descendants");
+    normalizeInlineCodeMarkers(editor);
+    expect(next).toHaveBeenCalledOnce();
+    next.mockRestore();
+  });
+
   it("normalizes stale inline code markers already held by an editor session", () => {
     setupMatchMedia();
     const editor = CoreEditorFactory.create({
