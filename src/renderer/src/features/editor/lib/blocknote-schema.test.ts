@@ -6220,6 +6220,48 @@ describe("editor BlockNote schema", () => {
     expect(codeMirror.hasFocus).toBe(true);
   });
 
+  it("starts a new body click sequence after entering a nested code block", async () => {
+    setupMatchMedia();
+    const editor = CoreEditorFactory.create({
+      schema: editorSchema,
+      initialContent: [
+        { type: "paragraph", content: "正文" },
+        { type: "codeBlock", props: { language: "text" }, content: "code" },
+      ],
+    });
+    const { container } = render(createElement(BlockNoteView, { editor }));
+    await waitFor(() => {
+      expect(getCodeMirrorView(container).state.doc.toString()).toBe("code");
+    });
+
+    const view = editor.prosemirrorView;
+    const cm = getCodeMirrorView(container);
+    const paragraph = view.dom.querySelector("p")!;
+    const position = view.posAtDOM(paragraph, 0);
+    vi.spyOn(view, "posAtCoords").mockReturnValue({
+      pos: position,
+      inside: position - 1,
+    });
+    const onTriple = vi.fn(() => true);
+    view.setProps({ handleTripleClick: onTriple });
+    const clickBody = () => {
+      fireEvent.mouseDown(paragraph, { button: 0, clientX: 20, clientY: 5 });
+      fireEvent.mouseUp(paragraph, { button: 0, clientX: 20, clientY: 5 });
+    };
+
+    clickBody();
+    clickBody();
+    cm.focus();
+    expect(cm.hasFocus).toBe(true);
+    clickBody();
+    expect(onTriple).not.toHaveBeenCalled();
+
+    // 离开代码块后，正文内真正连续的三击仍要选中整段。
+    clickBody();
+    clickBody();
+    expect(onTriple).toHaveBeenCalledTimes(1);
+  });
+
   it("focuses CodeMirror when clicking the code content", async () => {
     setupMatchMedia();
     const editor = CoreEditorFactory.create({

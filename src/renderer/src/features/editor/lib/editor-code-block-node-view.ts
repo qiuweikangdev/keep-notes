@@ -454,6 +454,21 @@ function createCheckIconSvg() {
   return createIconSvg("M20 6 9 17l-5-5");
 }
 
+function resetOuterClickSequence(
+  view:
+    | (ProseMirrorView & { input?: { lastClick?: { time: number } } })
+    | undefined,
+) {
+  // 代码块拦截了自己的鼠标事件，ProseMirror 看不到中间点击，容易把再次点击正文误判为三击。
+  // 当前版本没有公开的重置接口，仅在已知的内部字段存在时使上次点击过期。
+  try {
+    const lastClick = view?.input?.lastClick;
+    if (typeof lastClick?.time === "number") lastClick.time = 0;
+  } catch {
+    // 挂载前或卸载后，Tiptap 的视图代理会拒绝读取内部属性。
+  }
+}
+
 function getMountedProseMirrorView(editor: BlockNoteEditor) {
   try {
     return editor.prosemirrorView;
@@ -890,6 +905,10 @@ class EditorCodeBlockNodeView {
       EditorState.readOnly.of(!this.editor.isEditable),
       EditorState.changeFilter.of(() => this.editor.isEditable),
       CodeMirrorView.domEventHandlers({
+        focus: () => {
+          resetOuterClickSequence(this.prosemirrorView);
+          return false;
+        },
         beforeinput: (event) => {
           if (
             event.inputType !== "historyUndo" &&
