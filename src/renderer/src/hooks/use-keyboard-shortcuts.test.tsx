@@ -20,6 +20,10 @@ function KeyboardShortcutsHarness() {
   return null;
 }
 
+function currentTab() {
+  return useEditorStore.getState().panelGroups[0].tabs[0];
+}
+
 function setActiveEditorTab(
   filePath: string | null,
   content: string,
@@ -293,15 +297,14 @@ describe("useKeyboardShortcuts save action", () => {
       menuActionListener?.("saveAs");
       await waitFor(() => expect(toast).toHaveBeenCalledOnce());
       expect(toast.mock.calls[0][0].detail.message).toBe("文件保存失败");
-      const current = () => useEditorStore.getState().panelGroups[0].tabs[0];
-      expect(current()).toMatchObject({
+      expect(currentTab()).toMatchObject({
         filePath: "/notes/failed.md",
         isDirty: true,
         saveStatus: "error",
       });
       menuActionListener?.("saveAs");
       await waitFor(() =>
-        expect(current()).toMatchObject({
+        expect(currentTab()).toMatchObject({
           filePath: "/notes/new.md",
           content: "untouched",
           saveStatus: "clean",

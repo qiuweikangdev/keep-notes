@@ -2077,7 +2077,7 @@ function restoreTableSourceFormatting(source: string, markdown: string) {
       while (at < sourceRows.length && matches(at, at)) at++;
       if (
         sourceRows.every(
-          (_row, index) => index < at || matches(index, index + 1),
+          (_row, rowIndex) => rowIndex < at || matches(rowIndex, rowIndex + 1),
         )
       ) {
         const neighbor = at > 2 ? at - 1 : at;
@@ -3763,9 +3763,10 @@ async function parseMarkdownWithStructuredLists<TBlock>(
           node.dataset.quoteIndex !== undefined
         ) {
           childrenStarted = true;
-          const [start, end] = tokens[Number(node.dataset.quoteIndex)].map!;
+          const [quoteStart, quoteEnd] =
+            tokens[Number(node.dataset.quoteIndex)].map!;
           const inner = lines
-            .slice(start, end)
+            .slice(quoteStart, quoteEnd)
             .map((line) =>
               line.replace(/^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]+)*> ?/u, ""),
             )
