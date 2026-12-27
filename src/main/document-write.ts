@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { constants, promises as fs } from "node:fs";
+import { constants, promises as fs, type BigIntStats } from "node:fs";
 import { join, parse, resolve } from "node:path";
 import { mergeDocumentEdits } from "../shared/document-merge";
 import type { DocumentWriteResult } from "../shared/types";
@@ -7,8 +7,7 @@ import type { DocumentWriteResult } from "../shared/types";
 const writes = new Map<string, Promise<unknown>>();
 
 // 同一文件的检查与替换必须串行，避免两个窗口同时读到同一个旧版本。
-function enqueue<T>(path: string, run: () => Promise<T>): Promise<T> {
-  const key = resolve(path);
+function enqueue<T>(key: string, run: () => Promise<T>): Promise<T> {
   const previous = writes.get(key);
   const task = previous ? previous.then(run, run) : run();
   writes.set(key, task);
@@ -39,13 +38,21 @@ export async function keepConflictCopy(path: string, content: string) {
   }
 }
 
+function sameVersion(before: BigIntStats, latest: BigIntStats) {
+  return (
+    before.dev === latest.dev &&
+    before.ino === latest.ino &&
+    before.ctimeNs === latest.ctimeNs &&
+    before.size === latest.size
+  );
+}
+
 async function checkedWrite(
   path: string,
+  target: string,
   content: string,
   base: string,
 ): Promise<DocumentWriteResult | void> {
-  // 保留符号链接本身，替换目标文件。路径消失时禁止在原位置重新创建文档。
-  const target = await fs.realpath(path);
   const { dir } = parse(target);
   for (let attempt = 0; attempt < 3; attempt++) {
     const before = await fs.stat(target, { bigint: true });
@@ -72,10 +79,7 @@ async function checkedWrite(
         // 准备临时文件期间其他程序仍可能保存或改名，替换前再次确认文件身份。
         const latest = await fs.stat(target, { bigint: true });
         if (
-          before.dev !== latest.dev ||
-          before.ino !== latest.ino ||
-          before.ctimeNs !== latest.ctimeNs ||
-          before.size !== latest.size ||
+          !sameVersion(before, latest) ||
           (await fs.realpath(path)) !== target
         )
           continue;
@@ -83,8 +87,8 @@ async function checkedWrite(
           // 直接替换会悄悄断开硬链接。保存到现有文件描述符，路径消失时不会重建。
           const original = await fs.open(target, "r+");
           try {
-            if ((await original.stat({ bigint: true })).ino !== before.ino)
-              continue;
+            const opened = await original.stat({ bigint: true });
+            if (!sameVersion(before, opened)) continue;
             await original.writeFile(merged);
             await original.truncate(Buffer.byteLength(merged));
             await original.sync();
@@ -110,17 +114,25 @@ export function writeDocument(
   content: string,
   base?: string,
 ): Promise<DocumentWriteResult | void> {
-  return enqueue(path, async () => {
-    // 新建文件或明确选择另存位置时没有旧版本。已打开的笔记必须携带读取时的底稿。
-    if (base === undefined) return fs.writeFile(path, content, "utf8");
+  // 先按调用路径排队，异步解析链接时仍保留同一路径的保存顺序。
+  return enqueue(`path:${resolve(path)}`, async () => {
     try {
-      return await checkedWrite(path, content, base);
+      const target = await fs.realpath(path);
+      const { dev, ino, nlink } = await fs.stat(target, { bigint: true });
+      // 普通文件替换后 inode 会变化，使用真实路径。硬链接原地写入，共用设备和文件编号。
+      const key = nlink > 1n ? `inode:${dev}:${ino}` : `target:${target}`;
+      return await enqueue(key, () =>
+        base === undefined
+          ? fs.writeFile(path, content, "utf8")
+          : checkedWrite(path, target, content, base),
+      );
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT")
-        throw new Error("原文件已被移动或删除，请另存为以保留修改。", {
-          cause: error,
-        });
-      throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      // 只有新建文件和明确选择另存位置时才允许创建，已有文档被移动后必须提示用户。
+      if (base === undefined) return fs.writeFile(path, content, "utf8");
+      throw new Error("原文件已被移动或删除，请另存为以保留修改。", {
+        cause: error,
+      });
     }
   });
 }

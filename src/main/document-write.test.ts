@@ -68,6 +68,14 @@ describe("checked document writes", () => {
     ).toEqual(["A", "B", ""]);
   });
 
+  it("allows saving a new draft without a previous disk version", async () => {
+    const draft = join(directory, "new.md");
+    await writeDocument(draft, original);
+    expect(await fs.readFile(draft, "utf8")).toBe(original);
+    await writeDocument(draft, "");
+    expect(await fs.readFile(draft, "utf8")).toBe("");
+  });
+
   it("does not recreate a moved file and releases the queue on failure", async () => {
     const other = join(directory, "moved.md");
     await fs.rename(path, other);
@@ -79,6 +87,45 @@ describe("checked document writes", () => {
     await writeDocument(path, "", original);
     expect(await fs.readFile(path, "utf8")).toBe("");
   });
+
+  it.skipIf(process.platform === "win32").each(["symlink", "link"] as const)(
+    "merges simultaneous saves through a %s and the original path",
+    async (kind) => {
+      const alias = join(directory, "alias.md");
+      await fs[kind](path, alias);
+      const heading = original.replace("标题", "新标题");
+      const table = original.replace("1", "17");
+      const expected = heading.replace("1", "17");
+      const results = await Promise.all([
+        writeDocument(path, heading, original),
+        writeDocument(alias, table, original),
+      ]);
+      expect(await fs.readFile(path, "utf8")).toBe(expected);
+      expect(await fs.readFile(alias, "utf8")).toBe(expected);
+      expect(results).toContainEqual({ content: expected });
+    },
+  );
+
+  it.skipIf(process.platform === "win32").each(["symlink", "link"] as const)(
+    "retains both versions when paths to the same %s conflict",
+    async (kind) => {
+      const alias = join(directory, "alias.md");
+      await fs[kind](path, alias);
+      const left = original.replace("1", "12");
+      const right = original.replace("1", "13");
+      const results = await Promise.all([
+        writeDocument(path, left, original),
+        writeDocument(alias, right, original),
+      ]);
+      const conflicts = results.filter((result) => result?.conflictPath);
+      expect(conflicts).toHaveLength(1);
+      const saved = await fs.readFile(path, "utf8");
+      expect(await fs.readFile(alias, "utf8")).toBe(saved);
+      expect(conflicts[0]?.content).toBe(saved);
+      const copy = await fs.readFile(conflicts[0]!.conflictPath!, "utf8");
+      expect(new Set([saved, copy])).toEqual(new Set([left, right]));
+    },
+  );
 
   it.skipIf(process.platform === "win32")(
     "preserves symlink and hard link identities",
