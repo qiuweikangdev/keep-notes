@@ -224,6 +224,8 @@ export interface QuickEditorWindowContent {
     tabId: string;
     filePath: string | null;
     temporaryTitle?: string | null;
+    /** 主窗口已退出且副本写入失败时，空白内容也代表需要保存的版本。 */
+    isConflictDraft?: boolean;
     /** 浮窗创建时的工作区根路径，用于执行关联文件的 Git 操作。 */
     repositoryRoot?: string | null;
   } | null;

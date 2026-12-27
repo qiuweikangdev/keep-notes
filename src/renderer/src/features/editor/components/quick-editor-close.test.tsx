@@ -28,6 +28,13 @@ afterEach(() => {
   Reflect.deleteProperty(document, "elementsFromPoint");
 });
 
+function readCloseSnapshot() {
+  const bridge = window as unknown as Window & {
+    __getNextDirtyEditor: () => Promise<CloseSaveSnapshot | null>;
+  };
+  return bridge["__getNextDirtyEditor"]();
+}
+
 it("preserves the unsaved draft close snapshot across mode switches", async () => {
   Object.defineProperty(document, "elementsFromPoint", {
     configurable: true,
@@ -56,9 +63,6 @@ it("preserves the unsaved draft close snapshot across mode switches", async () =
     updateDirtyState,
     syncQuickEditorContent: vi.fn(),
   });
-  const bridge = window as unknown as Window & {
-    __getNextDirtyEditor: () => Promise<CloseSaveSnapshot | null>;
-  };
   render(<QuickEditorWindow />);
   await screen.findByText("未保存草稿");
   const tiptap = Reflect.get(window, "ProseMirror") as { view: EditorView };
@@ -70,7 +74,7 @@ it("preserves the unsaved draft close snapshot across mode switches", async () =
   fireEvent.click(screen.getByRole("button", { name: "切换模式" }));
   const source = await screen.findByRole("textbox", { name: "Markdown 源码" });
   expect(source).toHaveValue("未保存草稿");
-  expect(await bridge.__getNextDirtyEditor()).toMatchObject({
+  expect(await readCloseSnapshot()).toMatchObject({
     content: "未保存草稿",
   });
   expect(updateDirtyState).not.toHaveBeenCalledWith(false);
@@ -93,13 +97,13 @@ it("preserves the unsaved draft close snapshot across mode switches", async () =
     fireEvent.click(screen.getByRole("button", { name: "切换模式" }));
   });
   await screen.findByText("更新后的草稿");
-  expect(await bridge.__getNextDirtyEditor()).toMatchObject({
+  expect(await readCloseSnapshot()).toMatchObject({
     content: "更新后的草稿",
   });
   expect(updateDirtyState).not.toHaveBeenCalledWith(false);
 });
 
-it("shows a save failure and retries the live linked content", async () => {
+async function renderLinkedEditor() {
   Object.defineProperty(document, "elementsFromPoint", {
     configurable: true,
     value: () => [],
@@ -112,6 +116,10 @@ it("shows a save failure and retries the live linked content", async () => {
     removeListener: vi.fn(),
   }));
   let receiveState!: (state: QuickEditorSaveState) => void;
+  let receiveSource!: (
+    source: NonNullable<QuickEditorWindowContent["source"]>,
+  ) => void;
+  const saveAs = vi.fn();
   const source = {
     groupId: "group",
     tabId: "tab",
@@ -128,6 +136,11 @@ it("shows a save failure and retries the live linked content", async () => {
       return () => {};
     },
     onQuickEditorContentUpdated: () => () => {},
+    saveQuickEditorContent: saveAs,
+    onQuickEditorSourceUpdated: (callback: typeof receiveSource) => {
+      receiveSource = callback;
+      return () => {};
+    },
     onQuickEditorSaveState: (callback: typeof receiveState) => {
       receiveState = callback;
       return () => {};
@@ -138,6 +151,51 @@ it("shows a save failure and retries the live linked content", async () => {
   });
   render(<QuickEditorWindow />);
   await screen.findByText("草稿");
+  return { receiveSource, receiveState, saveAs, source, sync, flush };
+}
+
+it.each(["未写入的版本", ""])(
+  "keeps a detached conflict eligible for close protection and Save As (%j)",
+  async (content) => {
+    const { receiveSource, saveAs, source } = await renderLinkedEditor();
+    fireEvent.click(screen.getByRole("button", { name: "切换模式" }));
+    const input = await screen.findByRole("textbox", { name: "Markdown 源码" });
+    fireEvent.change(input, { target: { value: content } });
+    act(() =>
+      receiveSource({
+        groupId: "quick-editor",
+        tabId: "copy",
+        filePath: null,
+        temporaryTitle: "冲突副本",
+        isConflictDraft: true,
+      }),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("独立草稿");
+    expect(input).toHaveValue(content);
+    const saved = { ...source, filePath: "/notes/copy.md" };
+    saveAs.mockResolvedValueOnce({ code: 0 }).mockResolvedValueOnce({
+      code: 1,
+      data: { filePath: saved.filePath, source: saved },
+    });
+    const saveButton = screen.getByRole("button", { name: "另存为" });
+    const save = () =>
+      act(async () => {
+        fireEvent.click(saveButton);
+      });
+    await save();
+    expect(await readCloseSnapshot()).toMatchObject({
+      content,
+      defaultFileName: "冲突副本",
+    });
+    await save();
+    expect(saveAs).toHaveBeenLastCalledWith(content);
+    expect(await readCloseSnapshot()).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
+it("shows a save failure and retries the live linked content", async () => {
+  const { receiveState, source, sync, flush } = await renderLinkedEditor();
   act(() => receiveState({ filePath: source.filePath, error: "磁盘已满" }));
   expect(screen.getByRole("alert")).toHaveTextContent("磁盘已满");
   fireEvent.click(screen.getByRole("button", { name: "切换模式" }));

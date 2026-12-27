@@ -767,6 +767,7 @@ export function createQuickEditorWindow(
             }
             if (document?.recoveries.size)
               await Promise.all(document.recoveries);
+            if (quickEditorWindowSources.get(win)?.isConflictDraft) return;
             await flushQuickEditorContent(currentSource);
             if (win.isDestroyed()) return;
             const current: unknown = await read();
@@ -994,7 +995,9 @@ export async function prepareQuickEditorsForUpdate(
     const content = await readQuickEditorForUpdate(win);
     const source = quickEditorWindowSources.get(win);
     if (source) await Promise.all(documents.get(source)?.recoveries ?? []);
-    if (!source?.filePath && content.trim()) {
+    if (source !== quickEditorWindowSources.get(win))
+      throw new Error(quickEditorChanging);
+    if (!source?.filePath && (content.trim() || source?.isConflictDraft)) {
       await saveQuickDraftForUpdate(win, content);
     }
   }
@@ -1015,7 +1018,11 @@ export async function prepareQuickEditorsForUpdate(
       if (path) {
         const saved = await readFileContent(path).catch(() => null);
         if (saved !== live) return false;
-      } else if (live.trim()) return false;
+      } else if (
+        live.trim() ||
+        quickEditorWindowSources.get(win)?.isConflictDraft
+      )
+        return false;
       if (path !== quickEditorWindowSources.get(win)?.filePath) return false;
     }
     return (
@@ -1104,7 +1111,8 @@ export async function saveQuickEditorContent(
     : undefined;
   if (source?.filePath && (!failed?.error || failed.snapshot.source !== source))
     return { code: CodeResult.Fail, message: "文件状态已变化，请重试保存。" };
-  if (!source?.filePath && !value.trim()) return { code: CodeResult.Fail };
+  if (!source?.filePath && !source?.isConflictDraft && !value.trim())
+    return { code: CodeResult.Fail };
 
   const result = await saveAsDialog(
     win,
@@ -1201,14 +1209,7 @@ function preserveConflict(
       try {
         conflictPath = await keepConflictCopy(source.filePath, submitted);
       } catch {
-        // 无法创建副本时回退到主窗的受关闭保护草稿。没有主窗则保留浮窗原文。
-        if (!owner || owner.isDestroyed()) {
-          publishQuickEditorSaveState(
-            source.filePath,
-            "无法建立冲突副本，请另存当前内容。",
-          );
-          throw new Error("无法建立冲突副本，请另存当前内容。");
-        }
+        // 原目录不可写时优先把完整版本交给主窗口，主窗口已关闭则在发送端保留独立草稿。
       }
     }
     if (owner && !owner.isDestroyed()) {
@@ -1219,7 +1220,22 @@ function preserveConflict(
         content: submitted,
       });
     } else if (!conflictPath) {
-      throw new Error("主窗口不可用，请先保存浮窗中的修改。");
+      // 单独解除冲突窗口的关联，不能把仍在编辑原文件的其他浮窗一起带到另存位置。
+      if (
+        sender.isDestroyed() ||
+        quickEditorWindowSources.get(sender) !== source
+      )
+        throw new Error("无法保留冲突副本，请检查当前文件。");
+      const draft: QuickSource = {
+        groupId: "quick-editor",
+        tabId: `recovery-${sender.webContents.id}`,
+        filePath: null,
+        temporaryTitle: "冲突副本",
+        isConflictDraft: true,
+      };
+      quickEditorWindowSources.set(sender, draft);
+      sender.webContents.send(IPC_CHANNELS.QUICK_EDITOR.SOURCE_UPDATED, draft);
+      return;
     }
     if (!sender.isDestroyed()) {
       sender.webContents.send(IPC_CHANNELS.QUICK_EDITOR.CONTENT_UPDATED, {

@@ -649,6 +649,60 @@ describe("quick editor floating window", () => {
     },
   );
 
+  it.each(["13", ""])(
+    "protects an orphaned conflict as an independent draft when its copy fails (%j)",
+    async (value) => {
+      const source = { groupId: "g", tabId: "t", filePath: "/notes/orphan.md" };
+      const owner = windowMocks.mainWindow as unknown as Electron.BrowserWindow;
+      const peer = createQuickEditorWindow({ content: "1", source }, owner);
+      const win = createQuickEditorWindow({ content: "1", source }, owner);
+      syncQuickEditorContent({ source, content: "12", baseContent: "1" }, peer);
+      await flushQuickEditorContent(source);
+      windowMocks.mainWindow.isDestroyed.mockReturnValue(true);
+      try {
+        copy.mockRejectedValueOnce(new Error("read-only directory"));
+        syncQuickEditorContent(
+          { source, content: value, baseContent: "1" },
+          win,
+        );
+        await vi.waitFor(() =>
+          expect(copy).toHaveBeenCalledWith(source.filePath, value),
+        );
+        fileMocks.saveAsDialog.mockResolvedValueOnce({
+          code: 1,
+          data: { filePath: "/notes/saved-copy.md" },
+        });
+        const result = await saveQuickEditorContent(value, win);
+        expect(result.data?.source.filePath).toBe("/notes/saved-copy.md");
+        expect(win.webContents.send).toHaveBeenCalledWith(
+          IPC_CHANNELS.QUICK_EDITOR.SOURCE_UPDATED,
+          expect.objectContaining({
+            filePath: null,
+            temporaryTitle: "冲突副本",
+            isConflictDraft: true,
+          }),
+        );
+        expect(fileMocks.saveAsDialog).toHaveBeenCalledWith(
+          win,
+          value,
+          "冲突副本",
+        );
+        syncQuickEditorContent(
+          { source, content: "124", baseContent: "12" },
+          peer,
+        );
+        await flushQuickEditorContent(source);
+        expect(fileMocks.writeFileContent).toHaveBeenLastCalledWith(
+          source.filePath,
+          "124",
+          "12",
+        );
+      } finally {
+        windowMocks.mainWindow.isDestroyed.mockReturnValue(false);
+      }
+    },
+  );
+
   it("does not write a clean, detached floating editor on close", async () => {
     const source = { groupId: "g", tabId: "t", filePath: "/notes/clean.md" };
     const win = createQuickEditorWindow({ source, content: "old" });

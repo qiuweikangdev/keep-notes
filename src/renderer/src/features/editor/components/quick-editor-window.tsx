@@ -236,7 +236,10 @@ function hasUnsavedQuickEditorContent(
   content: string,
   source: QuickEditorWindowContent["source"],
 ): boolean {
-  return !source?.filePath && content.trim().length > 0;
+  return (
+    !source?.filePath &&
+    (source?.isConflictDraft === true || content.trim().length > 0)
+  );
 }
 
 function findQuickEditorBlockElement(root: Element | null, blockId: string) {
@@ -661,7 +664,9 @@ export function QuickEditorWindow() {
     () =>
       window.electronAPI.onQuickEditorSourceUpdated?.((source) => {
         // 路径变化只更新关联元数据，保留浮窗当前输入、选区和撤销历史。
-        if (source.filePath !== sourceRef.current?.filePath) {
+        if (source.isConflictDraft) {
+          setSaveError("原目录无法写入冲突副本，已转为独立草稿，请另存为。");
+        } else if (source.filePath !== sourceRef.current?.filePath) {
           setSaveError(null);
           if (source.filePath)
             showToast("浮窗已关联到 " + source.filePath.split(/[\\/]/).pop());
@@ -787,7 +792,9 @@ export function QuickEditorWindow() {
       sourceMarkdownRef.current = content;
       setSourceMarkdown(content);
       lastSyncedContentRef.current = content;
-      syncDirtyState(content.trim().length > 0);
+      syncDirtyState(
+        source?.isConflictDraft === true || content.trim().length > 0,
+      );
       if (!source || previousContent === content) return;
       window.electronAPI.syncQuickEditorContent({
         content,
@@ -802,9 +809,10 @@ export function QuickEditorWindow() {
     // 载入快照时不把文档替换当作本地输入，避免回写来源和改变未保存状态。
     if (!applyingSnapshotRef.current) {
       syncDirtyState(
-        hasMeaningfulQuickEditorContent(
-          editor.document as unknown as QuickEditorBlock[],
-        ),
+        sourceRef.current?.isConflictDraft === true ||
+          hasMeaningfulQuickEditorContent(
+            editor.document as unknown as QuickEditorBlock[],
+          ),
       );
       syncContentToSource();
     }
@@ -1233,7 +1241,7 @@ export function QuickEditorWindow() {
       if (!dirtyRef.current) return null;
 
       const content = await getCurrentEditorContent();
-      if (!content.trim()) {
+      if (!content.trim() && !sourceRef.current?.isConflictDraft) {
         syncDirtyState(false);
         return null;
       }
@@ -1409,7 +1417,8 @@ export function QuickEditorWindow() {
         }
         return;
       }
-      if (!source?.filePath && !content.trim()) return;
+      if (!source?.filePath && !source?.isConflictDraft && !content.trim())
+        return;
 
       try {
         const result = await window.electronAPI.saveQuickEditorContent(content);
@@ -1750,7 +1759,7 @@ export function QuickEditorWindow() {
                 className="max-w-full rounded px-2 py-1 hover:bg-[var(--hover-bg)] focus-visible:outline focus-visible:outline-2"
                 onClick={() => void handleSave()}
               >
-                重试保存
+                {linkedFilePath ? "重试保存" : "另存为"}
               </button>
               {linkedFilePath && (
                 <button
