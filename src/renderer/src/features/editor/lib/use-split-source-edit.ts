@@ -8,22 +8,12 @@ import {
   richDocumentSessionManager,
 } from "./editor-runtime";
 
-// 输入通常只改变一个连续区域。无法确定两端的修改互不重叠时，保留独立草稿。
-function changedRange(base: string, next: string) {
-  let start = 0;
-  let end = base.length;
-  let nextEnd = next.length;
-  while (start < end && start < nextEnd && base[start] === next[start]) start++;
-  while (
-    end > start &&
-    nextEnd > start &&
-    base[end - 1] === next[nextEnd - 1]
-  ) {
-    end--;
-    nextEnd--;
-  }
-  return { start, end, text: next.slice(start, nextEnd) };
-}
+import {
+  changedRange,
+  mergeDocumentEdits as mergeSplitSourceEdit,
+} from "@shared/document-merge";
+
+export { mergeSplitSourceEdit };
 
 function syncFocusedSource(
   input: HTMLTextAreaElement,
@@ -33,36 +23,6 @@ function syncFocusedSource(
   if (input.value !== sourceToTextarea(previous)) return;
   const range = changedRange(input.value, sourceToTextarea(next));
   input.setRangeText(range.text, range.start, range.end, "preserve");
-}
-
-export function mergeSplitSourceEdit(
-  base: string,
-  rich: string,
-  source: string,
-): string | null {
-  if (base === rich || rich === source) return source;
-  if (base === source) return rich;
-  const left = changedRange(base, rich);
-  const right = changedRange(base, source);
-  if (left.end <= right.start) {
-    return (
-      base.slice(0, left.start) +
-      left.text +
-      base.slice(left.end, right.start) +
-      right.text +
-      base.slice(right.end)
-    );
-  }
-  if (right.end <= left.start) {
-    return (
-      base.slice(0, right.start) +
-      right.text +
-      base.slice(right.end, left.start) +
-      left.text +
-      base.slice(left.end)
-    );
-  }
-  return null;
 }
 
 interface SourceDraft {
