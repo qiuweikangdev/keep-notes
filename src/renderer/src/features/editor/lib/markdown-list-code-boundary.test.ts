@@ -42,6 +42,35 @@ const source = [
 ].join("\n");
 
 describe("list and code block boundaries", () => {
+  it("preserves the empty line separating paragraphs inside one list item", async () => {
+    const editor = BlockNoteEditor.create({ schema: editorSchema });
+    const raw = "- 第一段\n\n  第二段\n\n- 另一项\n";
+    const blocks = await parseMarkdown(editor, raw);
+    expect(blocks[0].children[0]).toMatchObject({
+      type: "paragraph",
+      content: [{ text: "第二段" }],
+    });
+    editor.replaceBlocks(editor.document, blocks);
+    const standard = await serializeMarkdown(editor, editor.document);
+    expect(standard).toContain("第一段\n\n  第二段");
+    expect(documentShape(await parseMarkdown(editor, standard))).toEqual(
+      documentShape(blocks),
+    );
+    expect(
+      preserveMarkdownSource(
+        raw,
+        standard,
+        standard.replace("第二段", "新段落"),
+      ),
+    ).toBe(raw.replace("第二段", "新段落"));
+  });
+  it("retains loose spacing when extending a list", () => {
+    const raw = "- 第一项\n\n- 第二项\n";
+    const baseline = "* 第一项\n* 第二项\n";
+    expect(preserveMarkdownSource(raw, baseline, baseline + "* 第三项\n")).toBe(
+      raw + "\n- 第三项\n",
+    );
+  });
   it.each(["    ", "\t"])(
     "preserves indented code starting with %j on an unrelated edit",
     async (prefix) => {

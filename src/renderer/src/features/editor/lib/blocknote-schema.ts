@@ -14,6 +14,8 @@ import {
   type CodeBlockOptions,
 } from "@blocknote/core";
 import {
+  addDefaultPropsExternalHTML,
+  parseDefaultProps,
   createCodeBlockConfig,
   createCodeBlockSpec,
   createQuoteBlockSpec,
@@ -24,13 +26,15 @@ import {
 } from "@blocknote/core/extensions";
 import { Extension, InputRule, Mark as TiptapMark } from "@tiptap/core";
 import Code from "@tiptap/extension-code";
-import { closeHistory } from "@tiptap/pm/history";
+import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
+import { ReplaceStep } from "@tiptap/pm/transform";
 import {
   AllSelection,
   Plugin,
   PluginKey,
   TextSelection,
   type EditorState,
+  type Transaction,
 } from "@tiptap/pm/state";
 import type { Mark, Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
@@ -40,6 +44,7 @@ import {
   createEditorCodeBlockNodeView,
 } from "./editor-code-block-node-view";
 import { CODE_BLOCK_LANGUAGE_OPTIONS } from "./editor-code-block-languages";
+import { createNumberedListIndexPlugin } from "./numbered-list-index";
 import { inlineImageSpec } from "./inline-image";
 import { collectTransactionChangedRanges } from "./editor-transaction-ranges";
 
@@ -62,6 +67,61 @@ const codeBlockOptions: Partial<CodeBlockOptions> = {
 
 const editorMarkdownTableAlignmentExtension = createExtension({
   key: "editor-markdown-table-alignment",
+  prosemirrorPlugins: [
+    new Plugin({
+      key: new PluginKey("editor-inherit-row-alignment"),
+      appendTransaction(transactions, _oldState, state) {
+        // 插行命令用 createAndFill 创建默认空行。只在这个插入步骤中补齐列对齐，
+        // 不能在导出时猜测空格的样式，也不能覆盖粘贴、撤销或用户逐格设置的格式。
+        let update: Transaction | undefined;
+        transactions.forEach((tr, index) => {
+          if (!tr.docChanged || tr.getMeta("paste") || isHistoryTransaction(tr))
+            return;
+          tr.steps.forEach((step, stepIndex) => {
+            if (
+              !(step instanceof ReplaceStep) ||
+              step.from !== step.to ||
+              step.slice.content.childCount !== 1
+            )
+              return;
+            const row = step.slice.content.firstChild;
+            if (row?.type.name !== "tableRow" || row.textContent) return;
+            let pos = tr.mapping.slice(stepIndex + 1).map(step.from);
+            for (const later of transactions.slice(index + 1))
+              pos = later.mapping.map(pos);
+            const at = state.doc.resolve(pos);
+            const table = at.parent;
+            if (
+              table.type.name !== "table" ||
+              table.childCount < 2 ||
+              at.nodeAfter !== row
+            )
+              return;
+            const reference = table.child(at.index() === 0 ? 1 : 0);
+            if (row.childCount !== reference.childCount) return;
+            row.forEach((cell, offset, column) => {
+              const original = reference.child(column);
+              const alignment = original.attrs.textAlignment;
+              if (
+                !alignment ||
+                alignment === "left" ||
+                cell.attrs.textAlignment !== "left" ||
+                original.attrs.colspan !== 1 ||
+                cell.attrs.colspan !== 1
+              )
+                return;
+              update ??= state.tr;
+              update.setNodeMarkup(pos + offset + 1, null, {
+                ...cell.attrs,
+                textAlignment: alignment,
+              });
+            });
+          });
+        });
+        return update ?? null;
+      },
+    }),
+  ],
   tiptapExtensions: [
     Extension.create({
       name: "editorMarkdownTableAlignment",
@@ -2633,7 +2693,17 @@ function stripModShortcutsFromExtensions(
         typeof extensionFactory === "function"
           ? extensionFactory({ editor })
           : extensionFactory;
-      return stripModKeyboardShortcuts(extension);
+      const filtered = stripModKeyboardShortcuts(extension);
+      if (filtered.key !== "numbered-list-item-shortcuts") return filtered;
+      // 保留依赖提供的输入规则和键盘命令，只替换忽略零起点的编号装饰。
+      return {
+        ...filtered,
+        prosemirrorPlugins: filtered.prosemirrorPlugins?.map((plugin) =>
+          plugin.key.startsWith("numbered-list-indexing-decorations$")
+            ? createNumberedListIndexPlugin()
+            : plugin,
+        ),
+      };
     })(),
   );
 }
@@ -3173,9 +3243,36 @@ const editorCheckListItemSpec = {
   ),
 };
 
-const editorParagraphSpec = {
-  ...defaultBlockSpecs.paragraph,
-  extensions: [
+const editorParagraphProps = {
+  ...defaultBlockSpecs.paragraph.config.propSchema,
+  // 列表续行和独立子段落都由 paragraph 承载，需单独记录语法边界。
+  listParagraph: { default: undefined, type: "boolean" as const },
+};
+const editorParagraphSpec = createBlockSpec<
+  "paragraph",
+  typeof editorParagraphProps,
+  "inline"
+>(
+  { type: "paragraph", content: "inline", propSchema: editorParagraphProps },
+  {
+    meta: defaultBlockSpecs.paragraph.implementation.meta,
+    runsBefore: defaultBlockSpecs.paragraph.implementation.runsBefore,
+    parse(element) {
+      if (element.tagName !== "P" || !element.textContent?.trim())
+        return undefined;
+      return parseDefaultProps(element);
+    },
+    render() {
+      const dom = document.createElement("p");
+      return { dom, contentDOM: dom };
+    },
+    toExternalHTML(block) {
+      const dom = document.createElement("p");
+      addDefaultPropsExternalHTML(block.props, dom);
+      return { dom, contentDOM: dom };
+    },
+  },
+  [
     ...stripModShortcutsFromExtensions(defaultBlockSpecs.paragraph.extensions),
     blockBoundarySelectionNormalizerExtension,
     fullDocumentClearExtension,
@@ -3183,7 +3280,7 @@ const editorParagraphSpec = {
     inlineCodeEditingExtension(),
     inlineCodeNormalizerExtension,
   ],
-};
+)();
 
 const editorTableSpec = {
   ...defaultBlockSpecs.table,

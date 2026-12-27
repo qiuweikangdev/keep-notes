@@ -19,6 +19,46 @@ function shape(value: unknown): unknown {
 }
 
 describe("structured Markdown quotes", () => {
+  it.each([
+    ["- 外层\n  > 引用\n  > - 内层\n", "bulletListItem"],
+    ["- 外层\n  > 引用\n  > - [x] 完成\n", "checkListItem"],
+    ["- 外层\n  > 引用\n  > 0. 第零\n  > 1. 第一\n", "numberedListItem"],
+    ["- 外层\n  > 引用\n  >\n  > ```js\n  > x()\n  > ```\n", "codeBlock"],
+    ["- 外层\n  > 引用\n  > > 二级\n  > > - 子项\n", "quote"],
+    [
+      "- 外层\n  > 引用\n  > - 中间\n  >   > 内层\n  >   > - 子项\n",
+      "bulletListItem",
+    ],
+  ])(
+    "preserves nested blocks without relying on the source buffer (%#)",
+    async (source, type) => {
+      const editor = BlockNoteEditor.create({ schema: editorSchema });
+      const blocks = await parseMarkdown(editor, source);
+      expect(blocks[0].children[0]).toMatchObject({
+        type: "quote",
+        content: [{ text: "引用" }],
+      });
+      expect(blocks[0].children[0].children[0].type).toBe(type);
+      const canonical = await serializeMarkdown(editor, blocks);
+      const reopened = await parseMarkdown(editor, canonical);
+      expect(shape(reopened), canonical).toEqual(shape(blocks));
+      const saved = preserveMarkdownSource(
+        source,
+        canonical,
+        canonical.replace("内层", "修改").replace("完成", "状态"),
+      );
+      if (canonical.includes("内层") || canonical.includes("完成"))
+        expect(shape(await parseMarkdown(editor, saved))).toEqual(
+          shape(
+            await parseMarkdown(
+              editor,
+              source.replace("内层", "修改").replace("完成", "状态"),
+            ),
+          ),
+        );
+    },
+  );
+
   it.each(["> [Example](https://example.com)", "> https://example.com"])(
     "does not exit a linked quote at its end: %s",
     async (source) => {

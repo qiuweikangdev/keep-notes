@@ -935,7 +935,23 @@ function createListRunLinesFromSourceFormat(
     });
 
     const nextSourceItem = sourceRun.items[index + 1];
-    if (!nextSourceItem) continue;
+    if (!nextSourceItem) {
+      // 在原本松散排列的列表末尾继续键入时延续最后一个同级间距。
+      const previous = sourceRun.items.at(-2);
+      if (
+        !isLastEditedItem &&
+        previous &&
+        previous.indent === sourceItem.indent &&
+        sourceItem.lineIndex - previous.lineIndex > 1 &&
+        editedItem.indent === editedRun.items[index + 1].indent
+      ) {
+        lines.push({
+          text: "",
+          ending: sourceLine.ending || sourceRunEnding || "\n",
+        });
+      }
+      continue;
+    }
 
     for (
       let lineIndex = sourceItem.lineIndex + 1;
@@ -2038,20 +2054,49 @@ function restoreTableSourceFormatting(source: string, markdown: string) {
   for (let index = 0; index < sourceBlocks.length; index += 1) {
     const sourceBlock = sourceBlocks[index];
     const resultBlock = resultBlocks[index];
-    if (
-      sourceBlock.end - sourceBlock.start !==
-      resultBlock.end - resultBlock.start
-    ) {
-      continue;
-    }
-
-    const sourceRows = sourceLines
-      .slice(sourceBlock.start, sourceBlock.end)
-      .map((line) => splitMarkdownTableRow(line.text));
+    const originalLines = sourceLines.slice(sourceBlock.start, sourceBlock.end);
+    const sourceRows = originalLines.map((line) =>
+      splitMarkdownTableRow(line.text),
+    );
     const resultRows = resultLines
       .slice(resultBlock.start, resultBlock.end)
       .map((line) => splitMarkdownTableRow(line.text));
+    // 只新增一行时以相邻数据行的留白为模板，避免把导出器按列宽补的十几个空格写入文件。
     if (
+      resultRows.length === sourceRows.length + 1 &&
+      sourceRows.length >= 3 &&
+      sourceRows[1] &&
+      isMarkdownTableSeparatorRow(sourceRows[1])
+    ) {
+      const matches = (original: number, current: number) =>
+        sourceRows[original]?.cells.every(
+          (cell, column) =>
+            cell.trim() === resultRows[current]?.cells[column]?.trim(),
+        );
+      let at = 2;
+      while (at < sourceRows.length && matches(at, at)) at++;
+      if (
+        sourceRows.every(
+          (_row, index) => index < at || matches(index, index + 1),
+        )
+      ) {
+        const neighbor = at > 2 ? at - 1 : at;
+        sourceRows.splice(at, 0, sourceRows[neighbor]);
+        originalLines.splice(at, 0, {
+          text: "",
+          ending: originalLines[neighbor].ending || originalLines[1].ending,
+        });
+        if (at === originalLines.length - 1 && !originalLines[at - 1].ending) {
+          originalLines[at - 1] = {
+            ...originalLines[at - 1],
+            ending: originalLines[1].ending,
+          };
+          originalLines[at].ending = "";
+        }
+      }
+    }
+    if (
+      sourceRows.length !== resultRows.length ||
       sourceRows.some((row) => row === null) ||
       resultRows.some((row) => row === null) ||
       sourceRows.some(
@@ -2066,7 +2111,7 @@ function restoreTableSourceFormatting(source: string, markdown: string) {
       const sourceRow = sourceRows[rowIndex];
       const resultRow = resultRows[rowIndex];
       if (!sourceRow || !resultRow) continue;
-      const sourceLine = sourceLines[sourceBlock.start + rowIndex];
+      const sourceLine = originalLines[rowIndex];
       const cells = isMarkdownTableSeparatorRow(sourceRow)
         ? sourceRow.cells.map((cell, cellIndex) => {
             const editedCell = resultRow.cells[cellIndex];
@@ -2189,6 +2234,10 @@ function removeExcessCanonicalBlankLines(
       continue;
     }
 
+    // 顶层同级项目之间的空行决定松散列表语义，不属于导出器多插入的段落间隔。
+    const rootItem = /^(?:[-+*]|\d+[.)])[ \t]+/u;
+    if (rootItem.test(resultPrevious.text) && rootItem.test(resultNext.text))
+      continue;
     const excessLineCount = resultBoundary.count - canonicalBoundary.count;
     if (excessLineCount <= 0) continue;
 
@@ -3295,7 +3344,14 @@ function getBlockChildren<TBlock>(block: TBlock): TBlock[] {
 
 function hasNestedBlockSerializationRisk<TBlock>(block: TBlock): boolean {
   // 表格必须单独导出，才能按对应块恢复列对齐，避免误改代码围栏中的表格示例。
-  if (getMarkdownBlockType(block) === "table") return true;
+  if (getMarkdownBlockType(block) === "table" || getQuoteListChildren(block))
+    return true;
+  // 默认整批导出会把 0 当作缺省值；按序号逐项导出这一组。
+  if (
+    getMarkdownListKind(block) === "ordered" &&
+    getNumberedListStart(block) === 0
+  )
+    return true;
   if (
     getMarkdownListKind(block) &&
     isRecord(block) &&
@@ -3358,27 +3414,12 @@ function indentNestedMarkdown(markdown: string, width = 2): string {
 }
 
 function getNestedBlockSeparator<TBlock>(
-  parent: TBlock | null,
   previous: TBlock | undefined,
   current: TBlock,
 ): "" | "\n" | "\n\n" {
   if (!previous) return "";
-  if (isSameListRun(previous, current)) return "\n";
-  if (isCompactParagraphBlock(previous) && isCompactParagraphBlock(current)) {
-    return "\n\n";
-  }
-
-  // 列表项下的普通段落是同一列表项的续行，不能让序列化器产生无缩进的列表外段落。
-  if (
-    parent &&
-    getMarkdownListKind(parent) !== null &&
-    isSameListRun(parent, previous) &&
-    isCompactParagraphBlock(current)
-  ) {
-    return getMarkdownListKind(parent) === "ordered" ? "\n\n" : "\n";
-  }
-
-  return "\n\n";
+  // 只有连续列表项可以共用单换行；子段落必须保留块边界，避免被合并为软换行。
+  return isSameListRun(previous, current) ? "\n" : "\n\n";
 }
 
 async function serializeBlockTree<TBlock>(
@@ -3400,6 +3441,8 @@ async function serializeBlockTree<TBlock>(
   const rawBlockMarkdown = restoreSerializedTableAlignment(
     await serializer.blocksToMarkdownLossy([serializedBlock]),
     serializedBlock,
+  ).replace(/^\d+\.(?=\s|$)/u, (marker) =>
+    numberedListStart === 0 ? "0." : marker,
   );
   const indentWidth =
     getMarkdownListKind(block) === "ordered"
@@ -3419,11 +3462,7 @@ async function serializeBlockTree<TBlock>(
 
   if (children.length === 0) return blockMarkdown;
 
-  const childrenMarkdown = await serializeBlockSequence(
-    serializer,
-    children,
-    block,
-  );
+  const childrenMarkdown = await serializeBlockSequence(serializer, children);
   const nestedMarkdown = indentNestedMarkdown(
     childrenMarkdown.trimEnd(),
     indentWidth,
@@ -3437,16 +3476,28 @@ async function serializeBlockTree<TBlock>(
   const headMarkdown = emptyParagraphContainer
     ? `${blockMarkdown} ${EMPTY_LIST_ITEM_CONTAINER_MARKER}`
     : blockMarkdown;
-  const separator = emptyParagraphContainer
-    ? "\n\n"
-    : getNestedBlockSeparator(block, block, children[0]);
+  const first = children[0];
+  const continuation =
+    getMarkdownListKind(block) === "unordered" &&
+    isCompactParagraphBlock(first) &&
+    isRecord(first) &&
+    !(isRecord(first.props) && first.props.listParagraph);
+  // 非 1 起始的子列表不能直接打断 Markdown 段落，必须先留出空行。
+  const nestedStart =
+    getMarkdownListKind(first) === "ordered" &&
+    getNumberedListStart(first) !== 1;
+  const separator =
+    emptyParagraphContainer || nestedStart
+      ? "\n\n"
+      : continuation
+        ? "\n"
+        : getNestedBlockSeparator(block, first);
   return `${headMarkdown}${separator}${nestedMarkdown}`;
 }
 
 async function serializeBlockTreeSequence<TBlock>(
   serializer: MarkdownSerializer<TBlock>,
   blocks: TBlock[],
-  parent: TBlock | null,
 ): Promise<string> {
   const chunks: string[] = [];
   let previousBlock: TBlock | undefined;
@@ -3472,7 +3523,7 @@ async function serializeBlockTreeSequence<TBlock>(
       listKind === "ordered" ? numberedListIndex : undefined,
     );
     if (chunk) {
-      const separator = getNestedBlockSeparator(parent, previousBlock, block);
+      const separator = getNestedBlockSeparator(previousBlock, block);
       chunks.push(`${separator}${chunk}`);
     }
     previousBlock = block;
@@ -3484,10 +3535,9 @@ async function serializeBlockTreeSequence<TBlock>(
 async function serializeBlockSequence<TBlock>(
   serializer: MarkdownSerializer<TBlock>,
   blocks: TBlock[],
-  parent: TBlock | null = null,
 ): Promise<string> {
   if (blocks.some(hasNestedBlockSerializationRisk)) {
-    return serializeBlockTreeSequence(serializer, blocks, parent);
+    return serializeBlockTreeSequence(serializer, blocks);
   }
 
   const hasPlainParagraphBreaks = blocks.some(
@@ -3594,7 +3644,7 @@ async function serializeQuoteListBlocks<TBlock>(
   blocks: TBlock[],
 ): Promise<string> {
   if (serializer.blocksToFullHTML && blocks.some(needsRichMarkdownHTML)) {
-    return serializeBlockTreeSequence(serializer, blocks, null);
+    return serializeBlockTreeSequence(serializer, blocks);
   }
   if (!blocks.some((block) => getQuoteListChildren(block))) {
     return serializeBlockBatches(serializer, blocks);
@@ -3708,6 +3758,21 @@ async function parseMarkdownWithStructuredLists<TBlock>(
           childrenStarted = true;
           children.push(...(await parseList(node)));
         } else if (
+          node instanceof HTMLElement &&
+          node.tagName === "BLOCKQUOTE" &&
+          node.dataset.quoteIndex !== undefined
+        ) {
+          childrenStarted = true;
+          const [start, end] = tokens[Number(node.dataset.quoteIndex)].map!;
+          const inner = lines
+            .slice(start, end)
+            .map((line) =>
+              line.replace(/^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]+)*> ?/u, ""),
+            )
+            .join("\n");
+          const quote = await parseStructuredQuote(parser, inner);
+          if (quote) children.push(quote);
+        } else if (
           node instanceof Element &&
           node.tagName === "P" &&
           !head.hasChildNodes() &&
@@ -3737,7 +3802,21 @@ async function parseMarkdownWithStructuredLists<TBlock>(
             if (code)
               code.textContent = code.textContent?.replace(/\n$/u, "") ?? "";
           }
-          children.push(...(await parseHTML((node as Element).outerHTML)));
+          const parsed = await parseHTML((node as Element).outerHTML);
+          for (const child of parsed) {
+            if (
+              node instanceof Element &&
+              node.tagName === "P" &&
+              isRecord(child) &&
+              child.type === "paragraph"
+            ) {
+              const props = isRecord(child.props) ? child.props : {};
+              children.push({
+                ...child,
+                props: { ...props, listParagraph: true },
+              });
+            } else children.push(child);
+          }
         } else {
           const inline = node.cloneNode(true);
           // 紧凑列表的 HTML 会在 li 正文后输出分隔换行，该换行不属于用户文本。
@@ -3907,7 +3986,7 @@ async function parseMarkdownWithStructuredLists<TBlock>(
         (part.type === "inline" && /^\[([ xX])\]$/u.test(part.content)) ||
         (part.type === "inline" &&
           part.children?.some((child) => child.type === "hardbreak")) ||
-        ["fence", "code_block"].includes(part.type) ||
+        ["fence", "code_block", "blockquote_open"].includes(part.type) ||
         (hasOrderedList &&
           part.level > 0 &&
           ["ordered_list_open", "bullet_list_open"].includes(part.type)),
@@ -3918,8 +3997,15 @@ async function parseMarkdownWithStructuredLists<TBlock>(
     if (preceding.trim())
       output.push(...(await parser.tryParseMarkdownToBlocks(preceding)));
     const container = document.createElement("div");
-    container.innerHTML = listMarkdownParser.render(
-      lines.slice(from, to).join("\n"),
+    // 保留引用对应的源码范围，不能把嵌入的子列表按一段 HTML 文本展开。
+    for (const [offset, part] of subtree.entries()) {
+      if (part.type === "blockquote_open" && part.map)
+        part.attrSet("data-quote-index", String(index + offset));
+    }
+    container.innerHTML = listMarkdownParser.renderer.render(
+      subtree,
+      listMarkdownParser.options,
+      {},
     );
     for (const list of Array.from(container.children))
       output.push(...(await parseList(list)));
@@ -3931,6 +4017,26 @@ async function parseMarkdownWithStructuredLists<TBlock>(
   if (trailing.trim())
     output.push(...(await parser.tryParseMarkdownToBlocks(trailing)));
   return output;
+}
+
+async function parseStructuredQuote<TBlock>(
+  parser: MarkdownParser<TBlock>,
+  inner: string,
+): Promise<TBlock | undefined> {
+  const children = await parseMarkdownBody(parser, inner);
+  const [container] = await parser.tryParseMarkdownToBlocks(
+    "> keep-notes-quote-container\n",
+  );
+  if (isRecord(container)) {
+    const first = children[0];
+    const hasLead = isRecord(first) && first.type === "paragraph";
+    return {
+      ...container,
+      content: hasLead ? first.content : [],
+      children: hasLead ? children.slice(1) : children,
+    } as TBlock;
+  }
+  return undefined;
 }
 
 async function parseMarkdownWithStructuredQuotes<TBlock>(
@@ -3964,19 +4070,8 @@ async function parseMarkdownWithStructuredQuotes<TBlock>(
       .slice(start, end)
       .map((line) => line.replace(/^ {0,3}> ?/u, ""))
       .join("\n");
-    const children = await parseMarkdownBody(parser, inner);
-    const [container] = await parser.tryParseMarkdownToBlocks(
-      "> keep-notes-quote-container\n",
-    );
-    if (isRecord(container)) {
-      const first = children[0];
-      const hasLead = isRecord(first) && first.type === "paragraph";
-      blocks.push({
-        ...container,
-        content: hasLead ? first.content : [],
-        children: hasLead ? children.slice(1) : children,
-      } as TBlock);
-    }
+    const quote = await parseStructuredQuote(parser, inner);
+    if (quote) blocks.push(quote);
     cursor = end;
   }
   if (cursor < lines.length && lines.slice(cursor).join("\n").trim())
