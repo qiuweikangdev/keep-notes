@@ -715,9 +715,20 @@ describe("blocknote overrides stylesheet", () => {
   });
 
   it("keeps the table wrapper and extend row button within the editor width", () => {
-    expect(stylesheet).toMatch(
-      /:is\(\.bn-editor, \.bn-editor-preview\) \[data-content-type="table"\] table\s*\{[\s\S]*width:\s*max-content;/,
+    const table = getRule(
+      ':is(.bn-editor, .bn-editor-preview) [data-content-type="table"] table',
     );
+    const wrapper = getRule(
+      '.bn-editor-preview [data-content-type="table"] .tableWrapper',
+    );
+    expect(getRule(".rich-virtual-preview")).toMatch(
+      /scrollbar-gutter:\s*stable;/,
+    );
+    expect(wrapper).toMatch(/overflow-x:\s*auto;/);
+    expect(wrapper).toMatch(/max-width:\s*100%;/);
+    expect(table).toMatch(/table-layout:\s*fixed;/);
+    expect(table).toMatch(/width:\s*auto;/);
+    expect(table).toMatch(/word-break:\s*break-word;/);
     expect(stylesheet).toMatch(
       /\.bn-mantine \.bn-extend-button-add-remove-rows\s*\{[\s\S]*width:\s*calc\(100% - 22px\);/,
     );

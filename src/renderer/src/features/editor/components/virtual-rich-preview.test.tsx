@@ -195,6 +195,54 @@ describe("VirtualRichPreview", () => {
     expect(virtualizerMock.options?.getItemKey(0)).toBe("block-0");
   });
 
+  it("keeps each pane's table offset through remounts without activating its scrollbar", () => {
+    const { cache } = createCache();
+    const table = {
+      id: "block-0",
+      html: '<div class="tableWrapper"><table><tbody><tr><td>A</td></tr></tbody></table></div>',
+      revision: 1,
+    };
+    const read = cache.getBlockSnapshot.bind(cache);
+    vi.spyOn(cache, "getBlockSnapshot").mockImplementation((id) =>
+      id === table.id ? table : read(id),
+    );
+    const onActivate = vi.fn();
+    const renderTable = (paneKey: "a:1" | "b:2") => (
+      <VirtualRichPreview
+        cache={cache}
+        paneKey={paneKey}
+        onActivate={onActivate}
+      />
+    );
+    const { container, rerender } = render(renderTable("a:1"));
+    const wrapper = () =>
+      container.querySelector<HTMLElement>(".tableWrapper")!;
+    const onViewportChange = vi.fn();
+    const unsubscribe = richPaneViewStateRegistry.subscribe(
+      "a:1",
+      onViewportChange,
+    );
+    fireEvent.pointerDown(wrapper(), { button: 0 });
+    expect(onActivate).not.toHaveBeenCalled();
+    wrapper().scrollLeft = 71;
+    fireEvent.scroll(wrapper());
+    expect(onViewportChange).not.toHaveBeenCalled();
+    rerender(renderTable("b:2"));
+    expect(wrapper().scrollLeft).toBe(0);
+    wrapper().scrollLeft = 152;
+    fireEvent.scroll(wrapper());
+    rerender(renderTable("a:1"));
+    expect(wrapper().scrollLeft).toBe(71);
+    richPaneViewStateRegistry.delete("a:1");
+    rerender(renderTable("b:2"));
+    expect(wrapper().scrollLeft).toBe(152);
+    rerender(renderTable("a:1"));
+    expect(wrapper().scrollLeft).toBe(0);
+    fireEvent.pointerDown(wrapper().querySelector("td")!, { button: 0 });
+    expect(onActivate).toHaveBeenCalledOnce();
+    unsubscribe();
+  });
+
   it("keeps the virtual preview opaque at reduced window opacity", () => {
     const { cache } = createCache();
     const appearance = useEditorStore.getState().appearance;

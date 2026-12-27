@@ -76,7 +76,11 @@
   margin: 0;
   padding-top: 20px;
   /* 分栏先收紧右侧留白，左侧给块菜单和引用悬停区留出 72px。极小浮窗仍需留出可编辑区域。 */
-  --rich-gutter: clamp(12px, 50% - 160px, max(72px, var(--editor-padding, 72px)));
+  --rich-gutter: clamp(
+    12px,
+    50% - 160px,
+    max(72px, var(--editor-padding, 72px))
+  );
   padding-inline-start: min(45%, max(72px, var(--rich-gutter)));
   padding-inline-end: var(--rich-gutter);
   padding-bottom: 30vh;
@@ -944,14 +948,16 @@ html.rich-editor-selection-drag-locked * {
   text-decoration: line-through;
 }
 
-:is(.bn-editor, .bn-editor-preview) [data-content-type="table"] .tableWrapper {
-  /* margin-block: 0.8em;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  box-sizing: border-box;
+/* 预览使用导出的表格 DOM，需要补齐编辑器滚动容器和单元格的布局约束。 */
+.bn-editor-preview [data-content-type="table"] .tableWrapper {
+  position: relative;
+  width: 100%;
+  min-width: 0;
   max-width: 100%;
+  padding: 9px 22px 22px 9px;
+  box-sizing: border-box;
   overflow-x: auto;
-  overflow-y: hidden; */
+  overflow-y: hidden;
 }
 
 .bn-mantine .bn-extend-button-add-remove-rows {
@@ -959,9 +965,30 @@ html.rich-editor-selection-drag-locked * {
 }
 
 :is(.bn-editor, .bn-editor-preview) [data-content-type="table"] table {
-  width: max-content;
+  width: auto;
   min-width: 100%;
   border-collapse: collapse;
+  word-break: break-word;
+  table-layout: fixed;
+  overflow: hidden;
+}
+
+.bn-editor-preview [data-content-type="table"] :is(th, td) {
+  box-sizing: border-box;
+  position: relative;
+  vertical-align: top;
+  border: 1px solid var(--border-color);
+  overflow-wrap: break-word;
+  white-space: break-spaces;
+  word-break: break-word;
+}
+
+.bn-editor-preview [data-content-type="table"] th {
+  text-align: left;
+}
+
+.bn-editor-preview [data-content-type="table"] :is(th, td) > p {
+  min-height: 1.5rem;
 }
 
 :is(.bn-editor, .bn-editor-preview) [data-content-type="table"] th,
@@ -1121,6 +1148,8 @@ html.rich-editor-selection-drag-locked * {
 
 /* 被动窗格只布局可见富文本块，并隔离其重排与绘制。 */
 .rich-virtual-preview {
+  /* 与 .editor-rich-scroll 预留相同的滚动条宽度，避免测量完成后表格右端少一截。 */
+  scrollbar-gutter: stable;
   contain: layout style paint;
   overflow: auto;
 }

@@ -53,9 +53,59 @@ export function toRichPaneKey(groupId: string, tabId: string): RichPaneKey {
   return `${groupId}:${tabId}`;
 }
 
+function tableBlockId(wrapper: HTMLElement): string | undefined {
+  return (
+    wrapper.closest<HTMLElement>(".bn-block-outer[data-id]")?.dataset.id ??
+    wrapper.closest<HTMLElement>("[data-block-id]")?.dataset.blockId
+  );
+}
+
 export class RichPaneViewStateRegistry {
   private readonly states = new Map<RichPaneKey, RichPaneViewState>();
   private readonly listeners = new Map<RichPaneKey, Set<() => void>>();
+  private readonly tableOffsets = new Map<
+    RichPaneKey,
+    Map<string, number | "end">
+  >();
+
+  // 横滚只属于当前窗格的这张表，不触发纵向锚点恢复或订阅者重绘。
+  recordTableScroll(key: RichPaneKey, target: EventTarget | null): void {
+    if (
+      !(target instanceof HTMLElement) ||
+      !target.classList.contains("tableWrapper")
+    )
+      return;
+    const id = tableBlockId(target);
+    if (!id) return;
+    const left = target.scrollLeft;
+    const offsets = this.tableOffsets.get(key);
+    if (left <= 0) {
+      offsets?.delete(id);
+      if (offsets?.size === 0) this.tableOffsets.delete(key);
+      return;
+    }
+    // 预览和编辑表面的末端留白不同，滚到底时要随新容器保持贴右。
+    const atEnd =
+      target.scrollWidth > target.clientWidth &&
+      left + target.clientWidth >= target.scrollWidth - 1;
+    const offset = atEnd ? "end" : left;
+    if (offsets) offsets.set(id, offset);
+    else this.tableOffsets.set(key, new Map([[id, offset]]));
+  }
+
+  restoreTableScroll(key: RichPaneKey, container: HTMLElement): void {
+    const offsets = this.tableOffsets.get(key);
+    // 可编辑表面会被多个窗格复用，新窗格没有记录时也要清除上一栏的横向偏移。
+    for (const wrapper of container.querySelectorAll<HTMLElement>(
+      ".tableWrapper",
+    )) {
+      const id = tableBlockId(wrapper);
+      if (!id) continue;
+      const offset = offsets?.get(id);
+      wrapper.scrollLeft =
+        offset === "end" ? wrapper.scrollWidth : (offset ?? 0);
+    }
+  }
 
   read(key: RichPaneKey): RichPaneViewState {
     const state = this.states.get(key) ?? EMPTY_VIEW_STATE;
@@ -84,11 +134,13 @@ export class RichPaneViewStateRegistry {
 
   delete(key: RichPaneKey): void {
     this.states.delete(key);
+    this.tableOffsets.delete(key);
     for (const listener of this.listeners.get(key) ?? []) listener();
   }
 
   clear(): void {
     this.states.clear();
+    this.tableOffsets.clear();
     for (const listeners of this.listeners.values()) {
       for (const listener of listeners) listener();
     }

@@ -45,6 +45,7 @@ interface VirtualRichPreviewProps {
 }
 
 interface VirtualRichPreviewBlockProps {
+  paneKey: RichPaneKey;
   cache: RichPreviewCache;
   isLive: boolean;
   id: string;
@@ -149,9 +150,23 @@ const VirtualRichPreviewBlock = memo(function VirtualRichPreviewBlock({
   id,
   index,
   measureElement,
+  paneKey,
   start,
 }: VirtualRichPreviewBlockProps) {
   const block = usePreviewBlock(cache, id, isLive);
+  // 仅布局发生变化时复用 HTML 对象，避免 React 重新创建滚动中的表格。
+  const html = useMemo(() => ({ __html: block?.html ?? "" }), [block?.html]);
+  const tableHtml =
+    !isLive && block?.html.includes("tableWrapper") ? html : null;
+  const measureTable = useCallback(
+    (element: HTMLDivElement | null) => {
+      // 虚拟块重新挂载或快照更换时，innerHTML 不会保留原来的滚动位置。
+      if (element && tableHtml)
+        richPaneViewStateRegistry.restoreTableScroll(paneKey, element);
+      measureElement(element);
+    },
+    [measureElement, paneKey, tableHtml],
+  );
 
   return (
     <div
@@ -159,7 +174,7 @@ const VirtualRichPreviewBlock = memo(function VirtualRichPreviewBlock({
       data-block-id={id}
       data-index={index}
       data-rich-preview-block=""
-      ref={measureElement}
+      ref={tableHtml ? measureTable : measureElement}
       style={{
         left: 0,
         position: "absolute",
@@ -168,7 +183,7 @@ const VirtualRichPreviewBlock = memo(function VirtualRichPreviewBlock({
         transform: `translateY(${start}px)`,
       }}
       // HTML 来自路径级 BlockNote 实例的 blocksToFullHTML，预览层只消费可信缓存。
-      dangerouslySetInnerHTML={{ __html: block?.html ?? "" }}
+      dangerouslySetInnerHTML={html}
     />
   );
 });
@@ -485,7 +500,10 @@ export function VirtualRichPreview({
       const isHorizontalScrollbar =
         preview.offsetHeight > preview.clientHeight &&
         event.clientY >= bounds.top + preview.clientHeight;
-      if (isVerticalScrollbar || isHorizontalScrollbar) {
+      const isTableGutter =
+        event.target instanceof HTMLElement &&
+        event.target.classList.contains("tableWrapper");
+      if (isVerticalScrollbar || isHorizontalScrollbar || isTableGutter) {
         markScrollIntent();
         return;
       }
@@ -507,6 +525,11 @@ export function VirtualRichPreview({
       onKeyDown={handleKeyDown}
       onPointerDown={handlePointerDown}
       onScroll={handleScroll}
+      onScrollCapture={(event) => {
+        if (!isLive && event.target !== event.currentTarget) {
+          richPaneViewStateRegistry.recordTableScroll(paneKey, event.target);
+        }
+      }}
       onTouchStart={markScrollIntent}
       onWheel={markScrollIntent}
       ref={scrollRef}
@@ -534,6 +557,7 @@ export function VirtualRichPreview({
                 index={virtualItem.index}
                 key={virtualItem.key}
                 measureElement={virtualizer.measureElement}
+                paneKey={paneKey}
                 start={virtualItem.start}
               />
             ) : null;

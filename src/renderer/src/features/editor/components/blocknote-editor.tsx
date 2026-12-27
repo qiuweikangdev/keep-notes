@@ -3504,6 +3504,12 @@ function MountedBlockNoteEditor({
         const activePaneKey = surface.dataset.activePaneKey as
           | RichPaneKey
           | undefined;
+        if (activePaneKey) {
+          richPaneViewStateRegistry.restoreTableScroll(
+            activePaneKey,
+            scrollContainerRef.current,
+          );
+        }
         let targetIsCodeLine = false;
         const getTarget = () => {
           const block = state.topBlockId
@@ -4705,6 +4711,15 @@ function MountedBlockNoteEditor({
       onFocus={handleFocus}
       onClick={handleFocus}
       onScroll={handleScroll}
+      onScrollCapture={(event) => {
+        if (event.target === event.currentTarget) return;
+        const owner = readCurrentScrollOwner();
+        if (owner)
+          richPaneViewStateRegistry.recordTableScroll(
+            owner.paneKey,
+            event.target,
+          );
+      }}
       onBeforeInputCapture={markUserIntent}
       onKeyDownCapture={handleKeyDownCapture}
       onPointerDownCapture={handlePointerDownCapture}
