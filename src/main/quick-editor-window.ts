@@ -512,17 +512,24 @@ function restoreQuickEditorWindowZOrder(win: BrowserWindow): void {
   win.moveTop();
 }
 
-function loadQuickEditorWindow(win: BrowserWindow): void {
+function loadQuickEditorWindow(
+  win: BrowserWindow,
+  hasInitialContent: boolean,
+): void {
+  // 初始内容在 did-finish-load 后发送，首帧先区分等待载入的文档和可直接输入的空白浮窗。
+  const query: Record<string, string> = { window: "quick-editor" };
+  if (hasInitialContent) query.initial = "1";
   if (is.dev && process.env.ELECTRON_RENDERER_URL) {
     const rendererUrl = new URL(process.env.ELECTRON_RENDERER_URL);
     rendererUrl.pathname = new URL("quick-editor.html", rendererUrl).pathname;
-    rendererUrl.searchParams.set("window", "quick-editor");
+    for (const [key, value] of Object.entries(query))
+      rendererUrl.searchParams.set(key, value);
     void win.loadURL(rendererUrl.toString());
     return;
   }
 
   void win.loadFile(join(__dirname, "../renderer/quick-editor.html"), {
-    query: { window: "quick-editor" },
+    query,
   });
 }
 
@@ -841,7 +848,7 @@ export function createQuickEditorWindow(
     }
   });
 
-  loadQuickEditorWindow(win);
+  loadQuickEditorWindow(win, initialContent !== null);
   return win;
 }
 

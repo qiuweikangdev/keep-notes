@@ -530,6 +530,11 @@ describe("quick editor floating window", () => {
     createQuickEditorWindow({ content: "# First draft", source: null });
     createQuickEditorWindow({ content: "# Second draft", source: null });
 
+    expect(electronMocks.windows[0].loadFile).toHaveBeenCalledWith(
+      expect.stringContaining("quick-editor.html"),
+      { query: { window: "quick-editor", initial: "1" } },
+    );
+
     expect(electronMocks.windows[0].webContents.send).toHaveBeenCalledWith(
       "quick-editor:initial-content",
       { content: "# First draft", source: null },

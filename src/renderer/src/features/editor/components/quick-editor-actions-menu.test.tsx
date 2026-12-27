@@ -94,6 +94,37 @@ describe("quick editor actions menu", () => {
     expect(screen.getByRole("menuitem", { name: "隐藏大纲" })).toBeVisible();
   });
 
+  it("keeps close and new window available while the initial document loads", async () => {
+    const onCloseWindow = vi.fn();
+    render(
+      <QuickEditorActionsMenu
+        isLoading
+        isOutlineOpen={false}
+        isOutlineDisabled={false}
+        isSourceMode={false}
+        onToggleEditorMode={vi.fn()}
+        onToggleOutline={vi.fn()}
+        onNewWindow={vi.fn()}
+        onSave={vi.fn()}
+        onCompare={vi.fn()}
+        onDiscard={vi.fn()}
+        onReturnToApplication={vi.fn()}
+        onCloseWindow={onCloseWindow}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "更多操作" }));
+    for (const item of screen.getAllByRole("menuitem")) {
+      if (["新建浮动窗口", "关闭浮动窗口"].includes(item.textContent ?? "")) {
+        expect(item).not.toHaveAttribute("aria-disabled", "true");
+      } else {
+        expect(item).toHaveAttribute("aria-disabled", "true");
+      }
+    }
+    await user.click(screen.getByRole("menuitem", { name: "关闭浮动窗口" }));
+    expect(onCloseWindow).toHaveBeenCalledOnce();
+  });
+
   it("disables the outline action while the editor is collapsed", async () => {
     const onToggleOutline = vi.fn();
     render(

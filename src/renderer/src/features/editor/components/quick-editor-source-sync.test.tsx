@@ -120,11 +120,78 @@ async function renderSource() {
 
 it("keeps the one-shot initial draft through StrictMode effect replay", async () => {
   const { updateDirtyState, bridge } = renderQuickEditor("ONCE", null, true);
-  expect(await screen.findByText("ONCE")).toBeVisible();
+  await waitFor(() => expect(screen.getByText("ONCE")).toBeVisible());
   expect(updateDirtyState).toHaveBeenLastCalledWith(true);
   expect(await bridge.getNextDirtyEditor()).toMatchObject({
     content: "ONCE",
   });
+});
+
+it("keeps a pending initial document inert and closes with the original snapshot", async () => {
+  let release!: () => void;
+  gate.remoteReady = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { bridge, sync } = renderQuickEditor("REMOTE", undefined, true);
+  const status = await screen.findByText("正在加载笔记…");
+  const root = document.querySelector(".quick-editor-window__scroll");
+  expect(root).toHaveAttribute("inert");
+  expect(root).toHaveAttribute("aria-busy", "true");
+  const editor = root?.querySelector(".ProseMirror");
+  expect(editor).not.toBeVisible();
+  expect(await bridge.getContent()).toBe("REMOTE");
+  expect(await bridge.getNextDirtyEditor()).toMatchObject({
+    content: "REMOTE",
+  });
+  expect(sync).not.toHaveBeenCalled();
+  await act(async () => {
+    release();
+  });
+  await waitFor(() => expect(screen.getByText("REMOTE")).toBeVisible());
+  expect(status).not.toBeInTheDocument();
+  expect(root).not.toHaveAttribute("inert");
+  expect(root?.querySelector(".ProseMirror")).toBe(editor);
+  expect(editor).toBeVisible();
+  expect(editor).toHaveAttribute("contenteditable", "true");
+  expect(sync).not.toHaveBeenCalled();
+});
+
+it("keeps a newer broadcast when the initial parser resolves last", async () => {
+  let release!: () => void;
+  gate.remoteReady = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { source, bridge, receive, sync } = renderQuickEditor("REMOTE");
+  act(() => receive({ source, content: "NEWER", baseContent: "REMOTE" }));
+  await waitFor(() => expect(screen.getByText("NEWER")).toBeVisible());
+  expect(screen.queryByText("正在加载笔记…")).toBeNull();
+  await act(async () => {
+    release();
+  });
+  expect(await bridge.getContent()).toBe("NEWER");
+  expect(sync).not.toHaveBeenCalled();
+});
+
+it("reports an extension edit on the initial placeholder against the real empty base", async () => {
+  let release!: () => void;
+  gate.remoteReady = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { source, bridge, sync } = renderQuickEditor("REMOTE");
+  const { view } = Reflect.get(window, "ProseMirror") as { view: EditorView };
+  act(() => view.dispatch(view.state.tr.insertText("LOCAL")));
+  await waitFor(() =>
+    expect(sync).toHaveBeenCalledWith({
+      source,
+      content: "LOCAL\n",
+      baseContent: "",
+    }),
+  );
+  await act(async () => {
+    release();
+  });
+  expect(await bridge.getContent()).toBe("LOCAL\n");
+  expect(screen.queryByText("正在加载笔记…")).toBeNull();
 });
 
 it("preserves an unparsed initial draft for editing, closing and retry", async () => {

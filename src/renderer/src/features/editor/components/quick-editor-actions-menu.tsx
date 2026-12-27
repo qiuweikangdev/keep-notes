@@ -18,6 +18,7 @@ const itemClassName =
   "quick-editor-actions-menu__item flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none data-[disabled]:opacity-45 data-[highlighted]:bg-[var(--selection-row-hover)]";
 
 interface QuickEditorActionsMenuProps {
+  isLoading?: boolean;
   isOutlineOpen: boolean;
   isOutlineDisabled: boolean;
   isSourceMode: boolean;
@@ -70,7 +71,7 @@ export function QuickEditorActionsMenu(props: QuickEditorActionsMenuProps) {
           className="quick-editor-actions-menu"
         >
           <ActionItem
-            disabled={props.isOutlineDisabled}
+            disabled={props.isOutlineDisabled || props.isLoading}
             icon={<ListTree aria-hidden="true" size={14} />}
             onSelect={props.onToggleOutline}
           >
@@ -84,6 +85,7 @@ export function QuickEditorActionsMenu(props: QuickEditorActionsMenuProps) {
                 <CodeXml aria-hidden="true" size={14} />
               )
             }
+            disabled={props.isLoading}
             onSelect={props.onToggleEditorMode}
           >
             {props.isSourceMode ? "切换到富文本模式" : "切换到源码模式"}
@@ -91,6 +93,7 @@ export function QuickEditorActionsMenu(props: QuickEditorActionsMenuProps) {
           {props.onSave ? (
             <ActionItem
               icon={<Save aria-hidden="true" size={14} />}
+              disabled={props.isLoading}
               onSelect={props.onSave}
             >
               保存
@@ -105,6 +108,7 @@ export function QuickEditorActionsMenu(props: QuickEditorActionsMenuProps) {
           </ActionItem>
           <ActionItem
             icon={<PictureInPicture2 aria-hidden="true" size={14} />}
+            disabled={props.isLoading}
             onSelect={props.onReturnToApplication}
           >
             返回主窗口
@@ -122,12 +126,14 @@ export function QuickEditorActionsMenu(props: QuickEditorActionsMenuProps) {
               <DropdownMenu.Separator className="quick-editor-actions-menu__separator" />
               <ActionItem
                 icon={<GitCompare aria-hidden="true" size={14} />}
+                disabled={props.isLoading}
                 onSelect={props.onCompare}
               >
                 比较差异
               </ActionItem>
               <ActionItem
                 icon={<Undo2 aria-hidden="true" size={14} />}
+                disabled={props.isLoading}
                 onSelect={props.onDiscard}
               >
                 放弃更改

@@ -333,6 +333,9 @@ export function QuickEditorWindow() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>("rich");
   const [richLoadFailed, setRichLoadFailed] = useState(false);
+  const [loadingInitial, setLoadingInitial] = useState(
+    () => new URLSearchParams(window.location.search).get("initial") === "1",
+  );
   const [sourceMarkdown, setSourceMarkdown] = useState("");
   const [hasMoreActionsHeight, setHasMoreActionsHeight] = useState(
     () => window.innerHeight > QUICK_EDITOR_MORE_ACTIONS_MIN_HEIGHT,
@@ -605,10 +608,17 @@ export function QuickEditorWindow() {
 
   const syncContentToSource = useCallback(() => {
     if (editorMode === "source") return;
-    // 未关联的草稿也可能在初次解析结束前收到用户输入。
     const revision = ++syncRevisionRef.current;
-    const sourceContent =
-      lastSyncedContentRef.current ?? pendingMarkdownRef.current;
+    // 占位区已禁止直接输入。若有早到的扩展事务，按实际的空白底稿提交，
+    // 让主进程保留两个版本，不能把尚未展示的整份原文当作用户主动删除。
+    if (
+      lastSyncedContentRef.current === null &&
+      pendingMarkdownRef.current !== null
+    ) {
+      lastSyncedContentRef.current = "";
+      setLoadingInitial(false);
+    }
+    const sourceContent = lastSyncedContentRef.current;
     pendingMarkdownRef.current = null;
     const source = sourceRef.current;
     const baseline = serializedBaselineRef.current;
@@ -731,6 +741,7 @@ export function QuickEditorWindow() {
   const applyIncomingContent = useCallback(
     async ({ content, source }: QuickEditorWindowContent, initial = false) => {
       const revision = ++syncRevisionRef.current;
+      if (initial) setLoadingInitial(true);
       pendingMarkdownRef.current = content;
       localChangeRef.current = false;
       replacementUndoStackRef.current.clear();
@@ -742,7 +753,11 @@ export function QuickEditorWindow() {
       syncDirtyState(hasUnsavedQuickEditorContent(content, source));
 
       try {
-        await loadRichSnapshot(content, revision, initial);
+        await loadRichSnapshot(
+          content,
+          revision,
+          initial || lastSyncedContentRef.current === null,
+        );
       } catch {
         if (!isCurrentRevision(revision)) return false;
         // 解析、建立基线或应用失败都必须展示这次收到的原文，不能复用旧文档。
@@ -752,6 +767,9 @@ export function QuickEditorWindow() {
         setOutlineVisibility(false);
         setRichLoadFailed(true);
         setEditorMode("source");
+      } finally {
+        // 初始化过程中若又收到新版本，只能由最新一次加载恢复输入。
+        if (isCurrentRevision(revision)) setLoadingInitial(false);
       }
       return isCurrentRevision(revision);
     },
@@ -1249,7 +1267,7 @@ export function QuickEditorWindow() {
   }, [getCurrentEditorContent, syncDirtyState]);
 
   useEffect(() => {
-    if (!isCollapseStateReady || isCollapsed) return;
+    if (!isCollapseStateReady || isCollapsed || loadingInitial) return;
     const frame = window.requestAnimationFrame(() => {
       // 初始加载、模式切换与展开的延迟聚焦不能抢走用户刚打开的菜单或对话框。
       if (
@@ -1274,7 +1292,7 @@ export function QuickEditorWindow() {
       else editor.focus();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [editor, editorMode, isCollapsed, isCollapseStateReady]);
+  }, [editor, editorMode, isCollapsed, isCollapseStateReady, loadingInitial]);
 
   useEffect(() => {
     // StrictMode 会重新订阅，但 preload 缓存的初始消息只投递一次。
@@ -1651,7 +1669,7 @@ export function QuickEditorWindow() {
       className="quick-editor-window"
       data-collapsed={editorIsHidden ? "true" : "false"}
       data-quick-editor-window="true"
-      onKeyDownCapture={handleKeyDownCapture}
+      onKeyDownCapture={loadingInitial ? undefined : handleKeyDownCapture}
     >
       <header className="quick-editor-window__titlebar">
         <div className="quick-editor-window__actions quick-editor-window__actions--left">
@@ -1689,6 +1707,7 @@ export function QuickEditorWindow() {
             </button>
           ) : (
             <QuickEditorActionsMenu
+              isLoading={loadingInitial}
               isOutlineOpen={isOutlineOpen}
               isOutlineDisabled={editorIsHidden || editorMode === "source"}
               isSourceMode={editorMode === "source"}
@@ -1769,6 +1788,14 @@ export function QuickEditorWindow() {
         aria-label="快速编辑器"
         className="quick-editor-window__editor"
       >
+        {loadingInitial && (
+          <div
+            role="status"
+            className="absolute inset-0 flex items-center justify-center text-sm text-[var(--text-muted)]"
+          >
+            正在加载笔记…
+          </div>
+        )}
         <FindWidget
           isOpen={isFindOpen}
           focusRequestKey={findFocusRequestKey}
@@ -1797,6 +1824,10 @@ export function QuickEditorWindow() {
         {editorMode === "rich" ? (
           <div
             ref={scrollContainerRef}
+            aria-busy={loadingInitial}
+            // 在容器阻断输入，切换 BlockNote 的 editable 会重新挂载视图并触发更新。
+            inert={loadingInitial}
+            style={{ visibility: loadingInitial ? "hidden" : undefined }}
             className="quick-editor-window__scroll"
             onPasteCapture={handleRichEditorPasteCapture}
             onPointerDownCapture={handleRichEditorPointerDownCapture}
