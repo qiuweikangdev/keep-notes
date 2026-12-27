@@ -11,6 +11,7 @@ import {
 } from "react";
 import { BlockNoteView } from "@blocknote/mantine";
 import { useCreateBlockNote, useEditorChange } from "@blocknote/react";
+import { MarkdownHeader } from "./markdown-header";
 import type { RichEditor as CoreBlockNoteEditor } from "../lib/editor-types";
 import { TextSelection } from "@tiptap/pm/state";
 import { ChevronDown, ChevronUp, Info, X } from "lucide-react";
@@ -1822,6 +1823,7 @@ export function QuickEditorWindow() {
                 handleOutlineScrollIntent();
             }}
           >
+            <MarkdownHeader source={sourceMarkdown} />
             <BlockNoteView
               {...richEditorDefaultUIProps}
               editor={editor}

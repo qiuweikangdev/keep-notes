@@ -1,5 +1,15 @@
 import { diffArrays, diffChars, type Change } from "diff";
 import MarkdownIt from "markdown-it";
+import {
+  getMarkdownFenceState,
+  patchMarkdownLines,
+  preserveTableCellSpacing,
+  splitMarkdownHeader,
+  splitMarkdownLines,
+  splitMarkdownTableRow,
+  type MarkdownLine,
+  type MarkdownTableRow,
+} from "./markdown-source-lines";
 
 import { CODE_BLOCK_LANGUAGE_OPTIONS } from "./editor-code-block-languages";
 import {
@@ -70,11 +80,6 @@ const FENCED_CODE_LANGUAGE_CANDIDATES: FencedCodeLanguageCandidate[] =
       value,
     })),
   ).toSorted((left, right) => right.value.length - left.value.length);
-
-interface MarkdownLine {
-  ending: string;
-  text: string;
-}
 
 interface SerializedFencedCodeBoundary {
   firstLine: string;
@@ -415,38 +420,6 @@ function preserveSourceEnding(source: string, edited: string): string {
   );
 }
 
-function splitMarkdownLines(markdown: string): MarkdownLine[] {
-  const lines: MarkdownLine[] = [];
-  let start = 0;
-
-  while (start < markdown.length) {
-    let lineBreakIndex = -1;
-    for (let index = start; index < markdown.length; index += 1) {
-      if (markdown[index] === "\r" || markdown[index] === "\n") {
-        lineBreakIndex = index;
-        break;
-      }
-    }
-
-    if (lineBreakIndex < 0) {
-      lines.push({ text: markdown.slice(start), ending: "" });
-      break;
-    }
-
-    let ending = markdown[lineBreakIndex];
-    if (ending === "\r" && markdown[lineBreakIndex + 1] === "\n") {
-      ending = "\r\n";
-    }
-    lines.push({
-      text: markdown.slice(start, lineBreakIndex),
-      ending,
-    });
-    start = lineBreakIndex + ending.length;
-  }
-
-  return lines;
-}
-
 function findMarkupRegionEnd(
   lines: MarkdownLine[],
   startIndex: number,
@@ -690,7 +663,10 @@ function normalizeSerializedTableBoundaries(markdown: string): string {
       continue;
     }
 
-    if (!SERIALIZED_TABLE_ROW_PATTERN.test(line.text)) {
+    if (
+      !SERIALIZED_TABLE_ROW_PATTERN.test(line.text) &&
+      !(tableHasSeparator && splitMarkdownTableRow(line.text))
+    ) {
       if (tableHasSeparator && line.text.trim()) {
         const previous = normalizedLines.at(-1);
         // GFM 会把表格后的无管道普通文本继续当成数据行，必须补回块级空行。
@@ -2011,50 +1987,6 @@ function restoreQuoteSourceFormatting(source: string, markdown: string) {
   return resultLines.map((line) => `${line.text}${line.ending}`).join("");
 }
 
-interface MarkdownTableRow {
-  cells: string[];
-  prefix: string;
-  suffix: string;
-}
-
-function splitMarkdownTableRow(text: string): MarkdownTableRow | null {
-  const match = text.match(/^(\s*\|)(.*)(\|\s*)$/u);
-  if (!match) return null;
-
-  const cells: string[] = [];
-  let cellStart = 0;
-  let escaped = false;
-  for (let index = 0; index < match[2].length; index += 1) {
-    const character = match[2][index];
-    if (character === "\\") {
-      escaped = !escaped;
-      continue;
-    }
-    if (character !== "|" || escaped) {
-      escaped = false;
-      continue;
-    }
-    cells.push(match[2].slice(cellStart, index));
-    cellStart = index + 1;
-  }
-  cells.push(match[2].slice(cellStart));
-
-  return { cells, prefix: match[1], suffix: match[3] };
-}
-
-function preserveTableCellSpacing(sourceCell: string, editedCell: string) {
-  const leadingWhitespace = sourceCell.match(/^\s*/u)?.[0] ?? "";
-  if (leadingWhitespace.length === sourceCell.length) {
-    const content = editedCell.trim();
-    if (!content) return sourceCell;
-    // 空单元格的首尾空白是同一段，不能重复拼接；填入内容时将原有空白分到两侧。
-    const paddingBoundary = Math.ceil(sourceCell.length / 2);
-    return `${sourceCell.slice(0, paddingBoundary)}${content}${sourceCell.slice(paddingBoundary)}`;
-  }
-  const trailingWhitespace = sourceCell.match(/\s*$/u)?.[0] ?? "";
-  return `${leadingWhitespace}${editedCell.trim()}${trailingWhitespace}`;
-}
-
 function isMarkdownTableSeparatorRow(row: MarkdownTableRow): boolean {
   return row.cells.every((cell) => /^:?-{3,}:?$/u.test(cell.trim()));
 }
@@ -2146,33 +2078,6 @@ interface MarkdownBlankBoundary {
 interface MarkdownBlankBoundaryMap {
   boundaries: Map<string, MarkdownBlankBoundary>;
   contentCount: number;
-}
-
-function getMarkdownFenceState(lines: MarkdownLine[]): boolean[] {
-  const state: boolean[] = [];
-  let openingFence: { character: "`" | "~"; length: number } | null = null;
-
-  for (const line of lines) {
-    state.push(openingFence !== null);
-    if (openingFence) {
-      const closingPattern = new RegExp(
-        `^ {0,3}${openingFence.character}{${openingFence.length},}\\s*$`,
-        "u",
-      );
-      if (closingPattern.test(line.text)) openingFence = null;
-      continue;
-    }
-
-    const openingMatch = line.text.match(/^ {0,3}(`{3,}|~{3,})/u);
-    if (openingMatch) {
-      openingFence = {
-        character: openingMatch[1][0] as "`" | "~",
-        length: openingMatch[1].length,
-      };
-    }
-  }
-
-  return state;
 }
 
 function getMarkdownLineShape(text: string): string {
@@ -2311,7 +2216,10 @@ function getMarkdownSemanticSignature(
         token.nesting,
         ignoreInlineMetadata && token.type === "link_open"
           ? (token.attrs?.filter(([name]) => name !== "title") ?? null)
-          : token.attrs,
+          : (token.type === "th_open" || token.type === "td_open") &&
+              token.attrGet("style") === "text-align:left"
+            ? null
+            : token.attrs,
         token.type === "fence" ? normalizeFencedCodeInfo(token.info) : "",
         token.children ? summarize(token.children) : content,
       ]);
@@ -2490,6 +2398,23 @@ function restoreInlineSource(
 }
 
 export function preserveMarkdownSource(
+  source: string,
+  baseline: string,
+  edited: string,
+): string {
+  const { header, body } = splitMarkdownHeader(source);
+  const patched =
+    baseline !== edited ? patchMarkdownLines(body, baseline, edited) : null;
+  const result = patched ?? preserveMarkdownBody(body, baseline, edited);
+  // 仅含文件头且末尾没有换行时，新增正文仍须从下一行起写。
+  const separator =
+    header.length > 1 && result && !/[\r\n]$/u.test(header)
+      ? (header.match(/\r\n?|\n/u)?.[0] ?? "\n")
+      : "";
+  return header + separator + result;
+}
+
+function preserveMarkdownBody(
   source: string,
   baseline: string,
   edited: string,
@@ -3960,7 +3885,7 @@ async function parseMarkdownWithStructuredQuotes<TBlock>(
       .slice(start, end)
       .map((line) => line.replace(/^ {0,3}> ?/u, ""))
       .join("\n");
-    const children = await parseMarkdown(parser, inner);
+    const children = await parseMarkdownBody(parser, inner);
     const [container] = await parser.tryParseMarkdownToBlocks(
       "> keep-notes-quote-container\n",
     );
@@ -4035,13 +3960,41 @@ export async function parseMarkdown<TBlock>(
   parser: MarkdownParser<TBlock>,
   markdown: string,
 ): Promise<TBlock[]> {
+  return parseMarkdownBody(parser, splitMarkdownHeader(markdown).body);
+}
+
+function normalizeOptionalTableEdges(markdown: string): string {
+  if (!/\\\|[ \t]*$/mu.test(markdown)) return markdown;
+  const lines = splitMarkdownLines(markdown);
+  for (const token of listMarkdownParser.parse(markdown, {})) {
+    if (token.type !== "table_open" || !token.map || token.level !== 0)
+      continue;
+    for (let index = token.map[0]; index < token.map[1]; index++) {
+      const line = lines[index];
+      // 依赖把末尾的转义竖线误判为边框。只修改有效表格的解析副本，写回仍用原行。
+      if (
+        /\\\|[ \t]*$/u.test(line.text) &&
+        !splitMarkdownTableRow(line.text)?.suffix
+      )
+        line.text += " |";
+    }
+  }
+  return joinMarkdownLines(lines);
+}
+
+async function parseMarkdownBody<TBlock>(
+  parser: MarkdownParser<TBlock>,
+  markdown: string,
+): Promise<TBlock[]> {
   const richBlocks = await parseRichMarkdownHTML(parser, markdown, (source) =>
-    parseMarkdown(parser, source),
+    parseMarkdownBody(parser, source),
   );
   if (richBlocks) return richBlocks;
   // 仅规范化传给 BlockNote 的解析副本；原始源码仍用于编辑、比较和保存。
   const repairedMarkdown = repairMarkdownSourceBeforeParse(markdown);
-  const protectedMarkup = protectMarkupForParser(repairedMarkdown);
+  const protectedMarkup = protectMarkupForParser(
+    normalizeOptionalTableEdges(repairedMarkdown),
+  );
   const parseInput = protectedMarkup.markdown
     .replace(/^\uFEFF/, "")
     .replace(/\r\n?/g, "\n");

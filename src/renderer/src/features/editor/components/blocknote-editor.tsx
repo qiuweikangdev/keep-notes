@@ -3,6 +3,7 @@ import type {
   RichPartialBlock as PartialBlock,
   RichInlineContent as InlineContent,
 } from "../lib/editor-types";
+import { MarkdownHeader } from "./markdown-header";
 import type { RichEditor as CoreBlockNoteEditor } from "../lib/editor-types";
 import {
   useCallback,
@@ -1893,7 +1894,7 @@ function persistRichPaneScroll(
   store.setTabScrollTop(owner.groupId, owner.tabId, scrollTop);
 }
 
-const MARKDOWN_PARSER_VERSION = "blocknote-v17";
+const MARKDOWN_PARSER_VERSION = "blocknote-v18";
 
 export function getMarkdownParserCacheVersion(_reloadKey?: number) {
   return MARKDOWN_PARSER_VERSION;
@@ -4714,6 +4715,7 @@ function MountedBlockNoteEditor({
       onDragLeaveCapture={handleFileDragLeaveCapture}
       onDropCapture={handleDropCapture}
     >
+      <MarkdownHeader source={content} />
       <BlockNoteView
         {...richEditorDefaultUIProps}
         editor={editor}
