@@ -20,6 +20,17 @@ export default defineConfig({
     },
   },
   renderer: {
+    build: {
+      minify: "esbuild",
+      license: { fileName: "third-party-licenses.md" },
+      // 两个窗口静态启动，复用 Vite 提取的编辑器模块，避免异步入口错过首条 IPC。
+      rollupOptions: {
+        input: {
+          index: resolve(__dirname, "src/renderer/index.html"),
+          "quick-editor": resolve(__dirname, "src/renderer/quick-editor.html"),
+        },
+      },
+    },
     resolve: {
       alias: [
         {

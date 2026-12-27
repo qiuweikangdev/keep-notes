@@ -37,7 +37,7 @@ import {
   useCallback,
 } from "react";
 import type { ReactNode } from "react";
-import { GitPanel } from "@/features/git";
+import { showAppToast } from "@/lib/app-toast";
 import { useElectron } from "@/hooks/use-electron";
 import { useTreeStore } from "@/store/tree.store";
 import { useReminderStore } from "@/store/reminder.store";
@@ -93,6 +93,22 @@ export function TitleBar({
   const setAppearance = useEditorStore((state) => state.setAppearance);
   const { isDark, toggleTheme } = useTheme({ transparentBackground: true });
   const [isGitOpen, setIsGitOpen] = useState(false);
+  const [GitPanel, setGitPanel] =
+    useState<typeof import("@/features/git").GitPanel>();
+
+  // 首次打开才加载，关闭后保留组件以执行焦点恢复和对话框清理。
+  const openGitPanel = async () => {
+    if (!GitPanel) {
+      try {
+        const panel = await import("@/features/git");
+        setGitPanel(() => panel.GitPanel);
+      } catch {
+        showAppToast("Git 面板加载失败，请重试。");
+        return;
+      }
+    }
+    setIsGitOpen(true);
+  };
   const [gitRoot, setGitRoot] = useState<string | null>(null);
   const [externalOpenApps, setExternalOpenApps] = useState<ExternalOpenApp[]>(
     [],
@@ -765,7 +781,7 @@ export function TitleBar({
                         <DropdownMenu.Item
                           className="flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none data-[highlighted]:bg-[var(--selection-row-hover)]"
                           style={{ color: "var(--text-primary)" }}
-                          onSelect={() => setIsGitOpen(true)}
+                          onSelect={openGitPanel}
                         >
                           <GitBranch className="h-4 w-4" />
                           <span>Git 操作</span>
@@ -820,7 +836,7 @@ export function TitleBar({
                     <DropdownMenu.Item
                       className="flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none data-[highlighted]:bg-[var(--selection-row-hover)]"
                       style={{ color: "var(--text-primary)" }}
-                      onSelect={() => setIsGitOpen(true)}
+                      onSelect={openGitPanel}
                     >
                       <GitBranch className="h-4 w-4" />
                       <span>Git 操作</span>
@@ -863,7 +879,7 @@ export function TitleBar({
           {isGitRepo && (
             <button
               data-titlebar-secondary-action="true"
-              onClick={() => setIsGitOpen(true)}
+              onClick={openGitPanel}
               className="flex items-center justify-center w-8 h-8 rounded-lg transition-all"
               style={{ color: "var(--text-muted)" }}
               onMouseEnter={(e) => {
@@ -979,7 +995,9 @@ export function TitleBar({
       </div>
 
       {/* Git 面板 */}
-      <GitPanel isOpen={isGitOpen} onClose={() => setIsGitOpen(false)} />
+      {GitPanel && (
+        <GitPanel isOpen={isGitOpen} onClose={() => setIsGitOpen(false)} />
+      )}
     </>
   );
 }

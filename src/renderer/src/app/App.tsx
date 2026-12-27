@@ -12,14 +12,13 @@ import {
 import { ExportController, ExportSuccessToast } from "@/features/export";
 import { HomePage } from "@/pages/home";
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
-import type { ReactNode } from "react";
+import { WindowSurface } from "./window-surface";
 import { showAppToast } from "@/lib/app-toast";
 import { useUIStore } from "@/store/ui.store";
 import { useShortcutsStore } from "@/store/shortcuts.store";
 import { useReminderStore } from "@/store/reminder.store";
 import { APP_BEHAVIOR_CONFIG } from "@/config/app-behavior";
 import { useTheme } from "@/hooks/use-theme";
-import { QuickEditorWindow } from "@/features/editor/components/quick-editor-window";
 import { editorFindController } from "@/features/editor/lib/editor-find-controller";
 import {
   backgroundEditorSaveCoordinator,
@@ -45,23 +44,6 @@ const APP_THEME_NAMES: readonly ThemeName[] = [
   "minimal",
   "system",
 ];
-
-type WindowSurfaceProps = {
-  children: ReactNode;
-};
-
-function WindowSurface({ children }: WindowSurfaceProps) {
-  const isWindows = window.electronAPI?.getPlatform?.() === "win32";
-
-  return (
-    <div
-      className="window-surface-host"
-      data-window-platform={isWindows ? "windows" : undefined}
-    >
-      {children}
-    </div>
-  );
-}
 
 function getInitialReminderWindowTheme(): ThemeName {
   const theme = new URLSearchParams(window.location.search).get("theme");
@@ -223,7 +205,6 @@ export function App() {
   if (windowType === "reminder-editor") {
     return <ReminderEditorWindowApplication />;
   }
-  if (windowType === "quick-editor") return <QuickEditorWindowApplication />;
   return <MainApplication />;
 }
 
@@ -784,22 +765,6 @@ function ReminderEditorWindowApplication() {
             key={activeRequest?.requestId ?? "prewarm"}
             presentation="floating-window"
           />
-        </WindowSurface>
-      </DragResizeProvider>
-    </Tooltip.Provider>
-  );
-}
-
-function QuickEditorWindowApplication() {
-  useEffect(() => {
-    document.title = "快速编辑";
-  }, []);
-
-  return (
-    <Tooltip.Provider delayDuration={300}>
-      <DragResizeProvider>
-        <WindowSurface>
-          <QuickEditorWindow />
         </WindowSurface>
       </DragResizeProvider>
     </Tooltip.Provider>

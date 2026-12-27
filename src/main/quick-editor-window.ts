@@ -515,12 +515,13 @@ function restoreQuickEditorWindowZOrder(win: BrowserWindow): void {
 function loadQuickEditorWindow(win: BrowserWindow): void {
   if (is.dev && process.env.ELECTRON_RENDERER_URL) {
     const rendererUrl = new URL(process.env.ELECTRON_RENDERER_URL);
+    rendererUrl.pathname = new URL("quick-editor.html", rendererUrl).pathname;
     rendererUrl.searchParams.set("window", "quick-editor");
     void win.loadURL(rendererUrl.toString());
     return;
   }
 
-  void win.loadFile(join(__dirname, "../renderer/index.html"), {
+  void win.loadFile(join(__dirname, "../renderer/quick-editor.html"), {
     query: { window: "quick-editor" },
   });
 }

@@ -25,6 +25,7 @@ const testState = vi.hoisted(() => ({
   treeRoot: null as { key: string; title: string } | null,
   selectedKey: null as string | null,
   detectGitRepo: vi.fn(),
+  renderGitPanel: vi.fn(),
   openWithExternalApp: vi.fn(),
   setAppearance: vi.fn(),
   onOpenFloatingWindow: vi.fn(),
@@ -64,7 +65,10 @@ vi.mock("@/features/search", () => ({
 }));
 
 vi.mock("@/features/git", () => ({
-  GitPanel: () => null,
+  GitPanel: ({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) => {
+    testState.renderGitPanel(isOpen);
+    return isOpen ? <button onClick={onClose}>关闭 Git 面板</button> : null;
+  },
 }));
 
 vi.mock("@/hooks/use-electron", () => ({
@@ -87,6 +91,24 @@ vi.mock("@/store/tree.store", () => ({
 }));
 
 describe("TitleBar", () => {
+  it("defers Git until requested and lets it restore focus on close", async () => {
+    testState.treeRoot = { key: "/work", title: "work" };
+    testState.detectGitRepo.mockResolvedValue({
+      code: CodeResult.Success,
+      data: { isGitRepo: true },
+    });
+    render(<TitleBar collapsed={false} onToggleCollapse={vi.fn()} />);
+    const trigger = await screen.findByTitle("Git 操作");
+    expect(testState.renderGitPanel).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "关闭 Git 面板" }),
+    );
+    expect(testState.renderGitPanel).toHaveBeenLastCalledWith(false);
+    fireEvent.click(trigger);
+    expect(testState.renderGitPanel).toHaveBeenLastCalledWith(true);
+  });
+
   it("ignores old Git detection results and same-root tree refreshes", async () => {
     let finish!: (result: unknown) => void;
     testState.detectGitRepo.mockReturnValueOnce(
@@ -472,6 +494,7 @@ describe("TitleBar", () => {
     };
     testState.treeRoot = null;
     testState.selectedKey = null;
+    testState.renderGitPanel.mockReset();
     testState.detectGitRepo.mockReset();
     testState.detectGitRepo.mockResolvedValue({
       code: CodeResult.Success,

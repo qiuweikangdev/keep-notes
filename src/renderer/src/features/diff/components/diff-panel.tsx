@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { useDiffPanelStore } from "../store/diff-panel.store";
-import { DiffViewer } from "./diff-viewer";
+import { DiffViewer } from "./deferred-diff-viewer";
 
 export function DiffPanel() {
   const filePath = useDiffPanelStore((state) => state.filePath);

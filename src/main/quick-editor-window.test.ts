@@ -1,4 +1,5 @@
 import { app } from "electron";
+import { is } from "@electron-toolkit/utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { moveFilePath } from "./file-path-move";
 import { guardUpdateWindows } from "./update-window-guard";
@@ -207,11 +208,29 @@ describe("quick editor floating window", () => {
     );
     expect(win.moveTop).toHaveBeenCalledTimes(2);
     expect(win.loadFile).toHaveBeenCalledWith(
-      expect.stringMatching(/renderer[\\/]index\.html$/),
+      expect.stringMatching(/renderer[\\/]quick-editor\.html$/),
       { query: { window: "quick-editor" } },
     );
     expect(win.show).toHaveBeenCalledTimes(2);
     expect(win.focus).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the floating entry under the dev server base and keeps its query", () => {
+    vi.stubEnv(
+      "ELECTRON_RENDERER_URL",
+      "http://localhost/base/index.html?layout=minimal",
+    );
+    const previous = is.dev;
+    try {
+      Object.assign(is, { dev: true });
+      createQuickEditorWindow();
+      expect(electronMocks.windows[0].loadURL).toHaveBeenCalledWith(
+        "http://localhost/base/quick-editor.html?layout=minimal&window=quick-editor",
+      );
+    } finally {
+      Object.assign(is, { dev: previous });
+      vi.unstubAllEnvs();
+    }
   });
 
   it("collapses upward and restores the previous height", async () => {

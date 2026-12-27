@@ -1,9 +1,5 @@
-import { css } from "@codemirror/lang-css";
-import { html } from "@codemirror/lang-html";
 import { javascript } from "@codemirror/lang-javascript";
 import { json } from "@codemirror/lang-json";
-import { markdown } from "@codemirror/lang-markdown";
-import { python } from "@codemirror/lang-python";
 import { StreamLanguage } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
 
@@ -14,11 +10,23 @@ import {
 
 const loadedLanguageExtensions = new Map<string, Promise<Extension | null>>();
 
-/** 首屏常用语言保持同步注册，其余解析器拆成独立模块并按需加载。 */
+const readyLanguageExtensions = new Map<string, Extension>();
+
+/** 同步提供 JS 系列、JSON 和已按需加载的解析器，重复挂载不再重建扩展。 */
 export function getImmediateCodeBlockLanguageExtension(
   language: string,
 ): Extension | null {
-  switch (getSupportedCodeBlockLanguageId(language)) {
+  const id = getSupportedCodeBlockLanguageId(language);
+  const cached = readyLanguageExtensions.get(id);
+  if (cached) return cached;
+
+  const extension = createImmediateLanguageExtension(id);
+  if (extension) readyLanguageExtensions.set(id, extension);
+  return extension;
+}
+
+function createImmediateLanguageExtension(id: string): Extension | null {
+  switch (id) {
     case "javascript":
       return javascript();
     case "typescript":
@@ -29,14 +37,6 @@ export function getImmediateCodeBlockLanguageExtension(
       return javascript({ jsx: true, typescript: true });
     case "json":
       return json();
-    case "html":
-      return html();
-    case "css":
-      return css();
-    case "markdown":
-      return markdown();
-    case "python":
-      return python();
     default:
       return null;
   }
@@ -55,9 +55,13 @@ export function loadCodeBlockLanguageExtension(
   const pending = loadedLanguageExtensions.get(normalizedLanguage);
   if (pending) return pending;
 
-  const loading = loadDeferredCodeBlockLanguageExtension(
-    normalizedLanguage,
-  ).catch(() => null);
+  const loading = loadDeferredCodeBlockLanguageExtension(normalizedLanguage)
+    .then((extension) => {
+      if (extension) readyLanguageExtensions.set(normalizedLanguage, extension);
+      return extension;
+    })
+    .catch(() => null)
+    .finally(() => loadedLanguageExtensions.delete(normalizedLanguage));
   loadedLanguageExtensions.set(normalizedLanguage, loading);
   return loading;
 }
@@ -66,6 +70,16 @@ function loadDeferredCodeBlockLanguageExtension(
   language: string,
 ): Promise<Extension | null> {
   switch (language) {
+    case "css":
+      return import("@codemirror/lang-css").then(({ css }) => css());
+    case "html":
+      return import("@codemirror/lang-html").then(({ html }) => html());
+    case "markdown":
+      return import("@codemirror/lang-markdown").then(({ markdown }) =>
+        markdown(),
+      );
+    case "python":
+      return import("@codemirror/lang-python").then(({ python }) => python());
     case "vue":
       return import("@codemirror/lang-vue").then(({ vue }) => vue());
     case "scss":
