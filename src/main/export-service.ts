@@ -1,6 +1,6 @@
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
-import { BrowserWindow, shell } from "electron";
+import { BrowserWindow, screen, shell } from "electron";
 import htmlToDocx from "html-to-docx";
 import MarkdownIt from "markdown-it";
 import type {
@@ -23,6 +23,9 @@ const markdownRenderer = new MarkdownIt({
   typographer: true,
   breaks: true,
 });
+
+const CAPTURE_WIDTH = 960;
+const MAX_IMAGE_SIDE = 12_000;
 
 interface CaptureRect {
   x: number;
@@ -205,6 +208,7 @@ async function withRenderedWindow<T>(
     height,
     webPreferences: {
       offscreen: true,
+      backgroundThrottling: false,
     },
   });
 
@@ -232,9 +236,12 @@ async function createPdfDocument(html: string): Promise<Buffer> {
 
 async function getDocumentCaptureRect(
   window: BrowserWindow,
-): Promise<CaptureRect> {
-  const rect = await window.webContents.executeJavaScript(
-    `(() => {
+): Promise<{ rect: CaptureRect; scale: number }> {
+  const bounds: unknown = await window.webContents.executeJavaScript(
+    `(async () => {
+      await document.fonts.ready;
+      document.documentElement.style.overflow = "hidden";
+      document.body.style.width = "${CAPTURE_WIDTH}px";
       const elements = Array.from(document.body.children);
       if (elements.length === 0) {
         return { x: 0, y: 0, width: 960, height: 320 };
@@ -256,22 +263,35 @@ async function getDocumentCaptureRect(
       return {
         x: Math.max(0, Math.floor(bounds.left)),
         y: Math.max(0, Math.floor(bounds.top)),
-        width: Math.ceil(bounds.right - bounds.left),
-        height: Math.ceil(bounds.bottom - bounds.top),
+        width: Math.ceil(bounds.right) - Math.floor(bounds.left),
+        height: Math.ceil(bounds.bottom) - Math.floor(bounds.top),
       };
     })()`,
     true,
   );
 
-  if (!isCaptureRect(rect)) {
-    return { height: 1200, width: 960, x: 0, y: 0 };
-  }
+  if (!isCaptureRect(bounds)) throw new Error("无法测量导出内容");
+
+  // 多屏时离屏页面的 devicePixelRatio 可能小于截图倍率。按最大倍率预留位图空间，
+  // 只缩放显示结果，避免改变换行或直接截掉文末。
+  const ratio = Math.max(
+    1,
+    ...screen.getAllDisplays().map((display) => display.scaleFactor),
+  );
+  const right = bounds.x + Math.max(bounds.width, 320);
+  const bottom = bounds.y + Math.max(bounds.height, 320);
+  const scale = Math.min(1, MAX_IMAGE_SIDE / (Math.max(right, bottom) * ratio));
+  const x = Math.floor(bounds.x * scale);
+  const y = Math.floor(bounds.y * scale);
 
   return {
-    height: Math.min(Math.max(rect.height, 320), 12000),
-    width: Math.min(Math.max(rect.width, 320), 12000),
-    x: Math.max(rect.x, 0),
-    y: Math.max(rect.y, 0),
+    scale,
+    rect: {
+      x,
+      y,
+      width: Math.ceil(right * scale) - x,
+      height: Math.ceil(bottom * scale) - y,
+    },
   };
 }
 
@@ -282,17 +302,41 @@ function isCaptureRect(value: unknown): value is CaptureRect {
 
   const rect = value as Record<string, unknown>;
   return ["height", "width", "x", "y"].every(
-    (key) => typeof rect[key] === "number" && Number.isFinite(rect[key]),
+    (key) =>
+      typeof rect[key] === "number" &&
+      Number.isFinite(rect[key]) &&
+      rect[key] >= 0,
   );
 }
 
 async function createPngDocument(html: string): Promise<Buffer> {
-  return withRenderedWindow(html, 960, 1200, async (window) => {
-    // 截图前按真实内容边界裁剪，避免把页面留白一起导出。
-    const rect = await getDocumentCaptureRect(window);
-    window.setContentSize(rect.x + rect.width, rect.y + rect.height);
-    const image = await window.capturePage(rect);
-    return image.toPNG();
+  return withRenderedWindow(html, CAPTURE_WIDTH, 1200, async (window) => {
+    const { rect, scale } = await getDocumentCaptureRect(window);
+    if (scale < 1) {
+      await window.webContents.executeJavaScript(
+        `document.body.style.transformOrigin = "0 0";
+         document.body.style.transform = "scale(${scale})";`,
+      );
+    }
+    window.setContentSize(
+      Math.max(Math.ceil(CAPTURE_WIDTH * scale), rect.x + rect.width),
+      rect.y + rect.height,
+    );
+
+    // 离屏窗口调整尺寸后，合成器可能还没有可读帧。只重试短暂的截图错误和空帧。
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await window.webContents.executeJavaScript(
+        "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))",
+      );
+      try {
+        const image = await window.capturePage(rect);
+        if (!image.isEmpty()) return image.toPNG();
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== "UnknownVizError")
+          throw error;
+      }
+    }
+    throw new Error("未能生成完整图片");
   });
 }
 

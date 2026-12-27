@@ -15,6 +15,7 @@ const electronMocks = vi.hoisted(() => {
   const loadURL = vi.fn(async () => undefined);
   const setContentSize = vi.fn();
   const capturePage = vi.fn(async () => ({
+    isEmpty: (): boolean => false,
     toPNG: () => Buffer.from("PNG mocked 中文"),
   }));
   const destroy = vi.fn();
@@ -45,6 +46,7 @@ const electronMocks = vi.hoisted(() => {
 
 vi.mock("electron", () => ({
   BrowserWindow: electronMocks.BrowserWindow,
+  screen: { getAllDisplays: () => [{ scaleFactor: 1 }, { scaleFactor: 2 }] },
   shell: {
     openPath: vi.fn(async () => ""),
   },
@@ -117,7 +119,7 @@ describe("exportFile", () => {
         printBackground: true,
       }),
     );
-    expect(electronMocks.setContentSize).toHaveBeenCalledWith(864, 744);
+    expect(electronMocks.setContentSize).toHaveBeenCalledWith(960, 744);
 
     const copiedResult = await exportFile(sourcePath, config);
 
@@ -128,6 +130,72 @@ describe("exportFile", () => {
       join(outputDirectory, "daily-副本1.docx"),
       join(outputDirectory, "daily-副本1.png"),
     ]);
+  });
+
+  it("fits the complete long page on HiDPI displays and retries a missing frame", async () => {
+    const { exportFile } = await import("./export-service");
+    const root = await mkdtemp(join(tmpdir(), "keep-notes-long-image-"));
+    tempRoots.push(root);
+    const source = join(root, "long.md");
+    await writeFile(source, "第一行\n\n最后一行", "utf8");
+    electronMocks.executeJavaScript.mockResolvedValueOnce({
+      x: 24,
+      y: 24,
+      width: 912,
+      height: 14976,
+    });
+    electronMocks.capturePage
+      .mockClear()
+      .mockRejectedValueOnce(new Error("UnknownVizError"))
+      .mockResolvedValueOnce({
+        isEmpty: () => true,
+        toPNG: () => Buffer.alloc(0),
+      });
+    const result = await exportFile(source, {
+      enabledFormats: ["image"],
+      defaultDirectoryMode: "same-as-source",
+      customDirectoryPath: "",
+      openDirectoryAfterExport: false,
+    });
+    expect(electronMocks.setContentSize).toHaveBeenLastCalledWith(384, 6000);
+    expect(electronMocks.capturePage).toHaveBeenCalledTimes(3);
+    expect(electronMocks.capturePage).toHaveBeenCalledWith({
+      x: 9,
+      y: 9,
+      width: 366,
+      height: 5991,
+    });
+    expect(electronMocks.executeJavaScript).toHaveBeenCalledWith(
+      expect.stringContaining("scale(0.4)"),
+    );
+    await expect(readFile(result.filePaths[0], "utf8")).resolves.toContain(
+      "PNG mocked",
+    );
+  });
+
+  it("does not retry permanent errors or leave a partial PNG", async () => {
+    const { exportFile } = await import("./export-service");
+    const root = await mkdtemp(join(tmpdir(), "keep-notes-image-failure-"));
+    tempRoots.push(root);
+    const source = join(root, "failure.md");
+    await writeFile(source, "导出失败", "utf8");
+    electronMocks.destroy.mockClear();
+    electronMocks.capturePage
+      .mockClear()
+      .mockRejectedValueOnce(new Error("interrupted"));
+    await expect(
+      exportFile(source, {
+        enabledFormats: ["image"],
+        defaultDirectoryMode: "same-as-source",
+        customDirectoryPath: "",
+        openDirectoryAfterExport: false,
+      }),
+    ).rejects.toThrow("interrupted");
+    expect(electronMocks.capturePage).toHaveBeenCalledOnce();
+    expect(electronMocks.destroy).toHaveBeenCalledOnce();
+    await expect(readFile(join(root, "failure.png"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   });
 
   it("removes empty table headers from rendered markdown exports", async () => {

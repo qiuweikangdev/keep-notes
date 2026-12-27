@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { showAppToast } from "@/lib/app-toast";
 
 const EXPORT_REQUEST_EVENT = "keep-notes:export-file";
 const EXPORT_SUCCESS_EVENT = "keep-notes:export-success";
@@ -40,8 +41,8 @@ export function ExportController() {
             }),
           );
         })
-        .catch((error: unknown) => {
-          console.error("Failed to export file:", error);
+        .catch(() => {
+          showAppToast("导出未完成，请重试或更换导出格式。");
         });
     };
 
